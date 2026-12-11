@@ -51,6 +51,9 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
     val detector = remember { TrafficSignDetector(context) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
+    // Сохраняем провайдер камеры, чтобы в onDispose не дергать .get() на main-потоке
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+
     // Используем mutableIntStateOf для целых чисел (убирает предупреждения)
     var detections by remember { mutableStateOf<List<Detection>>(emptyList()) }
     var frameW by remember { mutableIntStateOf(1) }
@@ -78,9 +81,14 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
     }
 
     var hasPermission by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
+                    == PackageManager.PERMISSION_GRANTED
+        )
     }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> hasPermission = granted }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasPermission = granted
+    }
 
     LaunchedEffect(Unit) {
         if (!hasPermission) launcher.launch(Manifest.permission.CAMERA)
@@ -88,7 +96,7 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
 
     DisposableEffect(Unit) {
         onDispose {
-            try { ProcessCameraProvider.getInstance(context).get().unbindAll() } catch (_: Exception) {}
+            try { cameraProvider?.unbindAll() } catch (_: Exception) {}
             analysisExecutor.shutdown()
             detector.close()
             speaker.shutdown()
@@ -114,14 +122,17 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                     val providerFuture = ProcessCameraProvider.getInstance(ctx)
                     providerFuture.addListener({
                         val provider = providerFuture.get()
-                        val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                        cameraProvider = provider
 
-                        // Новый способ задать разрешение (вместо устаревшего setTargetResolution)
+                        val preview = Preview.Builder().build().also {
+                            it.setSurfaceProvider(previewView.surfaceProvider)
+                        }
+
                         val resolutionSelector = ResolutionSelector.Builder()
                             .setResolutionStrategy(
                                 ResolutionStrategy(
-                                    android.util.Size(640, 640), // Явно указываем android.util.Size
-                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                    android.util.Size(detector.inputWidth, detector.inputHeight),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
                                 )
                             ).build()
 
@@ -131,28 +142,59 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                             .setResolutionSelector(resolutionSelector)
                             .build()
 
+                        // --- переиспользуемые объекты для поворота ---
+                        var rotated: Bitmap? = null
+                        val rotCanvas = android.graphics.Canvas()
+                        val rotMatrix = Matrix()
+
+                        fun rotateReuse(src: Bitmap, deg: Int): Bitmap {
+                            if (deg == 0) return src
+                            val w = if (deg % 180 == 0) src.width else src.height
+                            val h = if (deg % 180 == 0) src.height else src.width
+                            if (rotated == null || rotated!!.width != w || rotated!!.height != h) {
+                                rotated = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                rotCanvas.setBitmap(rotated)
+                            }
+                            rotMatrix.reset()
+                            when (deg) {
+                                90 -> { rotMatrix.postRotate(90f); rotMatrix.postTranslate(src.height.toFloat(), 0f) }
+                                180 -> { rotMatrix.postRotate(180f); rotMatrix.postTranslate(src.width.toFloat(), src.height.toFloat()) }
+                                270 -> { rotMatrix.postRotate(270f); rotMatrix.postTranslate(0f, src.width.toFloat()) }
+                            }
+                            rotCanvas.drawBitmap(src, rotMatrix, null)
+                            return rotated!!
+                        }
+
+                        // --- сглаживание FPS по 10 кадрам ---
                         var lastTime = System.nanoTime()
+                        var fpsAccum = 0L
+                        var fpsCount = 0
+                        var lastFps = 0
+
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
                             try {
-                                var bmp: Bitmap = proxy.toBitmap()
-                                val rotation = proxy.imageInfo.rotationDegrees
-                                if (rotation != 0) {
-                                    val m = Matrix().apply { postRotate(rotation.toFloat()) }
-                                    bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
-                                }
+                                val srcBmp = proxy.toBitmap()
+                                val bmp = rotateReuse(srcBmp, proxy.imageInfo.rotationDegrees)
                                 val result = detector.detect(bmp, 0.4f)
 
                                 val now = System.nanoTime()
-                                val currentFps = (1_000_000_000.0 / (now - lastTime)).toInt()
+                                fpsAccum += (now - lastTime)
+                                fpsCount++
                                 lastTime = now
+                                if (fpsCount >= 10) {
+                                    lastFps = (1_000_000_000.0 * fpsCount / fpsAccum).toInt()
+                                    fpsAccum = 0L
+                                    fpsCount = 0
+                                }
+
                                 val w = bmp.width
                                 val h = bmp.height
+                                announcer.onDetections(result) // в analysisExecutor
                                 mainExecutor.execute {
                                     detections = result
                                     frameW = w
                                     frameH = h
-                                    fps = currentFps
-                                    announcer.onDetections(result)
+                                    fps = lastFps
                                 }
                             } catch (e: Exception) {
                                 Log.e("SignDetector", "Ошибка анализа кадра", e)
@@ -162,14 +204,18 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                         }
 
                         provider.unbindAll()
-                        provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            analysis
+                        )
                     }, ContextCompat.getMainExecutor(ctx))
                     previewView
                 }
             )
 
             Canvas(modifier = Modifier.fillMaxSize()) {
-                // Здесь Size берется из Compose (androidx.compose.ui.geometry.Size)
                 val scale = minOf(size.width / frameW.toFloat(), size.height / frameH.toFloat())
                 val offX = (size.width - frameW * scale) / 2f
                 val offY = (size.height - frameH * scale) / 2f
@@ -194,7 +240,10 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                 }
             }
         } else {
-            Column(modifier = Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text("Нужен доступ к камере")
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("Разрешить") }
@@ -239,7 +288,6 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp)
             ) { Text(strings.btnTestVoice, color = Color.White) }
-
 
             Spacer(Modifier.height(8.dp))
 

@@ -28,15 +28,19 @@ class TrafficSignDetector(
     private val interpreter: Interpreter
     val labelsEn: List<String>
     val labelsRu: List<String>
+
+    val inputWidth: Int
+    val inputHeight: Int
+
     private val inW: Int
     private val inH: Int
     private val isNCHW: Boolean
     private val inputBuffer: ByteBuffer
+    private val outputBuffer: ByteBuffer
     private val pixels: IntArray
     private val letterbox: Bitmap
     private val lbCanvas: Canvas
     private val outShape: IntArray
-    private val output: Array<Array<FloatArray>>
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var closed = false
 
@@ -51,7 +55,10 @@ class TrafficSignDetector(
             try {
                 val compatList = CompatibilityList()
                 if (compatList.isDelegateSupportedOnThisDevice) {
-                    addDelegateFactory(GpuDelegateFactory())
+                    val gpuOptions = GpuDelegateFactory.Options().apply {
+                        setSerializationParams("roadsign_model_v1", context.cacheDir.absolutePath)
+                    }
+                    addDelegateFactory(GpuDelegateFactory(gpuOptions))
                     Log.d("SignDetector", "Используется GPU")
                 }
             } catch (e: Exception) {
@@ -60,75 +67,69 @@ class TrafficSignDetector(
         }
         interpreter = Interpreter(modelBuf, options)
 
-        labelsEn = context.assets.open(labelsName).bufferedReader().readLines()
-            .filter { it.isNotBlank() }
-
+        labelsEn = context.assets.open(labelsName).bufferedReader().readLines().filter { it.isNotBlank() }
         labelsRu = try {
-            val ru = context.assets.open("labels_ru.txt").bufferedReader().readLines()
-                .filter { it.isNotBlank() }
+            val ru = context.assets.open("labels_ru.txt").bufferedReader().readLines().filter { it.isNotBlank() }
             if (ru.size == labelsEn.size) ru else labelsEn
-        } catch (e: Exception) {
-            labelsEn
-        }
+        } catch (e: Exception) { labelsEn }
 
         val inShape = interpreter.getInputTensor(0).shape()
-        Log.d("SignDetector", "Форма входа: ${inShape.toList()}")
-
-        // Автоопределение формата: NCHW ([1, 3, H, W]) или NHWC ([1, H, W, 3])
-        if (inShape.size == 4) {
-            if (inShape[1] == 3) {
-                isNCHW = true
-                inH = inShape[2]
-                inW = inShape[3]
-            } else {
-                isNCHW = false
-                inH = inShape[1]
-                inW = inShape[2]
-            }
+        if (inShape.size == 4 && inShape[1] == 3) {
+            isNCHW = true
+            inH = inShape[2]
+            inW = inShape[3]
+        } else if (inShape.size == 4) {
+            isNCHW = false
+            inH = inShape[1]
+            inW = inShape[2]
         } else {
             isNCHW = false
             inH = 640
             inW = 640
         }
+        inputWidth = inW
+        inputHeight = inH
 
         outShape = interpreter.getOutputTensor(0).shape()
-        output = Array(1) { Array(outShape[1]) { FloatArray(outShape[2]) } }
-
+        val total = outShape[1] * outShape[2]
+        outputBuffer = ByteBuffer.allocateDirect(total * 4).order(ByteOrder.nativeOrder())
         inputBuffer = ByteBuffer.allocateDirect(4 * inW * inH * 3).order(ByteOrder.nativeOrder())
         pixels = IntArray(inW * inH)
         letterbox = Bitmap.createBitmap(inW, inH, Bitmap.Config.ARGB_8888)
         lbCanvas = Canvas(letterbox)
 
-        Log.d("SignDetector", "Выход: ${outShape.toList()} ${interpreter.getOutputTensor(0).dataType()}")
-        Log.d("SignDetector", "Формат входа: ${if (isNCHW) "NCHW" else "NHWC"}, H=$inH, W=$inW")
+        Log.d("SignDetector", "Вход: ${inShape.toList()} (${if (isNCHW) "NCHW" else "NHWC"})")
+        Log.d("SignDetector", "Выход: ${outShape.toList()}")
     }
 
     @Synchronized
     fun detect(src: Bitmap, confThreshold: Float = 0.4f, iouThreshold: Float = 0.5f): List<Detection> {
         if (closed) return emptyList()
 
-        val scale = minOf(inW.toFloat() / src.width, inH.toFloat() / src.height)
-        val newW = src.width * scale
-        val newH = src.height * scale
-        val padX = (inW - newW) / 2f
-        val padY = (inH - newH) / 2f
-        lbCanvas.drawColor(Color.rgb(114, 114, 114))
-        lbCanvas.drawBitmap(src, null, RectF(padX, padY, padX + newW, padY + newH), paint)
+        val sameSize = src.width == inW && src.height == inH
+        val scale: Float
+        val padX: Float
+        val padY: Float
 
-        letterbox.getPixels(pixels, 0, inW, 0, 0, inW, inH)
+        if (sameSize) {
+            scale = 1f; padX = 0f; padY = 0f
+            src.getPixels(pixels, 0, inW, 0, 0, inW, inH)
+        } else {
+            scale = minOf(inW.toFloat() / src.width, inH.toFloat() / src.height)
+            val newW = src.width * scale
+            val newH = src.height * scale
+            padX = (inW - newW) / 2f
+            padY = (inH - newH) / 2f
+            lbCanvas.drawColor(Color.rgb(114, 114, 114))
+            lbCanvas.drawBitmap(src, null, RectF(padX, padY, padX + newW, padY + newH), paint)
+            letterbox.getPixels(pixels, 0, inW, 0, 0, inW, inH)
+        }
+
         inputBuffer.rewind()
-
         if (isNCHW) {
-            for (c in 0 until 3) {
-                for (p in pixels) {
-                    val color = when(c) {
-                        0 -> (p shr 16) and 0xFF
-                        1 -> (p shr 8) and 0xFF
-                        else -> p and 0xFF
-                    }
-                    inputBuffer.putFloat(color / 255f)
-                }
-            }
+            for (p in pixels) inputBuffer.putFloat(((p shr 16) and 0xFF) / 255f)
+            for (p in pixels) inputBuffer.putFloat(((p shr 8) and 0xFF) / 255f)
+            for (p in pixels) inputBuffer.putFloat((p and 0xFF) / 255f)
         } else {
             for (p in pixels) {
                 inputBuffer.putFloat(((p shr 16) and 0xFF) / 255f)
@@ -138,7 +139,9 @@ class TrafficSignDetector(
         }
         inputBuffer.rewind()
 
-        interpreter.run(inputBuffer, output)
+        outputBuffer.rewind()
+        interpreter.run(inputBuffer, outputBuffer)
+
         return postprocess(src.width, src.height, scale, padX, padY, confThreshold, iouThreshold)
     }
 
@@ -152,8 +155,11 @@ class TrafficSignDetector(
         val numBoxes = if (channelsFirst) b else a
         val numCh = if (channelsFirst) a else b
         val numClasses = numCh - 4
-        val out = output[0]
-        fun v(c: Int, i: Int): Float = if (channelsFirst) out[c][i] else out[i][c]
+
+        fun v(c: Int, i: Int): Float {
+            val idx = if (channelsFirst) c * numBoxes + i else i * numCh + c
+            return outputBuffer.getFloat(idx * 4)
+        }
 
         val raw = ArrayList<FloatArray>()
         var maxCoord = 0f
