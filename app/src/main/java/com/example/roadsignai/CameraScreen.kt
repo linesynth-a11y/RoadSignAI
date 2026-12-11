@@ -10,6 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -30,34 +32,51 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.navigation.NavController
+import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
 @Composable
-fun CameraScreen(navController: NavController) {
+fun CameraScreen(navController: NavController, isRussian: Boolean) {
     val context = LocalContext.current
     val lifecycleOwner = context as LifecycleOwner
     val mainExecutor = ContextCompat.getMainExecutor(context)
+    val scope = rememberCoroutineScope()
+    val db = remember { AppDatabase.getDatabase(context) }
 
     val speaker = remember { SignSpeaker(context) }
     val detector = remember { TrafficSignDetector(context) }
-    val announcer = remember { SignAnnouncer(speaker, { d -> d.label }) }
-    var voiceOn by remember { mutableStateOf(true) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
+    // Используем mutableIntStateOf для целых чисел (убирает предупреждения)
     var detections by remember { mutableStateOf<List<Detection>>(emptyList()) }
-    var frameW by remember { mutableStateOf(1) }
-    var frameH by remember { mutableStateOf(1) }
-    var fps by remember { mutableStateOf(0) }
+    var frameW by remember { mutableIntStateOf(1) }
+    var frameH by remember { mutableIntStateOf(1) }
+    var fps by remember { mutableIntStateOf(0) }
+    var voiceOn by remember { mutableStateOf(true) }
 
-    var hasPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                    PackageManager.PERMISSION_GRANTED
+    LaunchedEffect(isRussian) {
+        speaker.setLanguage(isRussian)
+    }
+
+    val announcer = remember(isRussian) {
+        SignAnnouncer(
+            speaker = speaker,
+            displayName = { d ->
+                val dictionary = if (isRussian) detector.labelsRu else detector.labelsEn
+                dictionary.getOrElse(d.classId) { d.label }
+            },
+            onStableDetection = { d ->
+                scope.launch {
+                    db.detectionDao().insert(DetectionEntity(classId = d.classId, score = d.score))
+                }
+            }
         )
     }
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted -> hasPermission = granted }
+
+    var hasPermission by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> hasPermission = granted }
 
     LaunchedEffect(Unit) {
         if (!hasPermission) launcher.launch(Manifest.permission.CAMERA)
@@ -91,13 +110,21 @@ fun CameraScreen(navController: NavController) {
                     val providerFuture = ProcessCameraProvider.getInstance(ctx)
                     providerFuture.addListener({
                         val provider = providerFuture.get()
-                        val preview = Preview.Builder().build().also {
-                            it.setSurfaceProvider(previewView.surfaceProvider)
-                        }
+                        val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+
+                        // Новый способ задать разрешение (вместо устаревшего setTargetResolution)
+                        val resolutionSelector = ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    android.util.Size(640, 640), // Явно указываем android.util.Size
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                )
+                            ).build()
 
                         val analysis = ImageAnalysis.Builder()
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                            .setResolutionSelector(resolutionSelector)
                             .build()
 
                         var lastTime = System.nanoTime()
@@ -131,25 +158,25 @@ fun CameraScreen(navController: NavController) {
                         }
 
                         provider.unbindAll()
-                        provider.bindToLifecycle(
-                            lifecycleOwner,
-                            CameraSelector.DEFAULT_BACK_CAMERA,
-                            preview,
-                            analysis
-                        )
+                        provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                     }, ContextCompat.getMainExecutor(ctx))
                     previewView
                 }
             )
 
-            // Слой с рамками поверх видео
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val scale = minOf(size.width / frameW, size.height / frameH)
+                // Здесь Size берется из Compose (androidx.compose.ui.geometry.Size)
+                val scale = minOf(size.width / frameW.toFloat(), size.height / frameH.toFloat())
                 val offX = (size.width - frameW * scale) / 2f
                 val offY = (size.height - frameH * scale) / 2f
+
                 detections.forEach { d ->
                     val left = offX + d.box.left * scale
                     val top = offY + d.box.top * scale
+
+                    val displayLabel = if (isRussian) detector.labelsRu.getOrElse(d.classId) { d.label }
+                    else detector.labelsEn.getOrElse(d.classId) { d.label }
+
                     drawRect(
                         color = Color.Green,
                         topLeft = Offset(left, top),
@@ -157,69 +184,40 @@ fun CameraScreen(navController: NavController) {
                         style = Stroke(width = 5f)
                     )
                     drawContext.canvas.nativeCanvas.drawText(
-                        "${d.label} ${(d.score * 100).toInt()}%",
+                        "$displayLabel ${(d.score * 100).toInt()}%",
                         left, maxOf(top - 10f, 45f), textPaint
                     )
                 }
             }
         } else {
-            Column(
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            Column(modifier = Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Нужен доступ к камере")
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) {
-                    Text("Разрешить")
-                }
+                Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("Разрешить") }
             }
         }
 
         Text(
             "FPS: $fps",
             color = Color.White,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(top = 40.dp, start = 16.dp)
-                .background(Color(0x99000000))
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.align(Alignment.TopStart).padding(top = 40.dp, start = 16.dp)
+                .background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 4.dp)
         )
 
         Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 40.dp, end = 16.dp)
-                .background(Color(0x99000000))
-                .padding(horizontal = 8.dp),
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 40.dp, end = 16.dp)
+                .background(Color(0x99000000)).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Голос", color = Color.White)
             Spacer(Modifier.width(8.dp))
-            Switch(
-                checked = voiceOn,
-                onCheckedChange = {
-                    voiceOn = it
-                    announcer.enabled = it
-                }
-            )
+            Switch(checked = voiceOn, onCheckedChange = { voiceOn = it; announcer.enabled = it })
         }
 
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(24.dp)
-                .fillMaxWidth()
-        ) {
-            OutlinedButton(
-                onClick = { speaker.speak("Ограничение скорости 50") },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Тест голоса") }
+        Column(modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp).fillMaxWidth()) {
+            OutlinedButton(onClick = { speaker.speak(if (isRussian) "Ограничение скорости 50" else "Speed limit 50") }, modifier = Modifier.fillMaxWidth()) { Text("Тест голоса") }
             Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = { navController.popBackStack() },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Стоп") }
+            Button(onClick = { navController.popBackStack() }, modifier = Modifier.fillMaxWidth()) { Text("Стоп") }
         }
     }
 }
-

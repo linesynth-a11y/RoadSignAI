@@ -8,6 +8,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.util.Log
 import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.gpu.CompatibilityList
+import org.tensorflow.lite.gpu.GpuDelegateFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -15,7 +17,7 @@ data class Detection(
     val classId: Int,
     val label: String,
     val score: Float,
-    val box: RectF   // координаты в исходном кадре
+    val box: RectF
 )
 
 class TrafficSignDetector(
@@ -24,7 +26,8 @@ class TrafficSignDetector(
     labelsName: String = "labels.txt"
 ) {
     private val interpreter: Interpreter
-    val labels: List<String>
+    val labelsEn: List<String>
+    val labelsRu: List<String>
     private val inW: Int
     private val inH: Int
     private val isNCHW: Boolean
@@ -43,14 +46,35 @@ class TrafficSignDetector(
         modelBuf.put(bytes)
         modelBuf.rewind()
 
-        interpreter = Interpreter(modelBuf, Interpreter.Options().apply { setNumThreads(4) })
-        labels = context.assets.open(labelsName).bufferedReader().readLines()
+        val options = Interpreter.Options().apply {
+            setNumThreads(4)
+            try {
+                val compatList = CompatibilityList()
+                if (compatList.isDelegateSupportedOnThisDevice) {
+                    addDelegateFactory(GpuDelegateFactory())
+                    Log.d("SignDetector", "Используется GPU")
+                }
+            } catch (e: Exception) {
+                Log.e("SignDetector", "Ошибка GPU, используем CPU", e)
+            }
+        }
+        interpreter = Interpreter(modelBuf, options)
+
+        labelsEn = context.assets.open(labelsName).bufferedReader().readLines()
             .filter { it.isNotBlank() }
+
+        labelsRu = try {
+            val ru = context.assets.open("labels_ru.txt").bufferedReader().readLines()
+                .filter { it.isNotBlank() }
+            if (ru.size == labelsEn.size) ru else labelsEn
+        } catch (e: Exception) {
+            labelsEn
+        }
 
         val inShape = interpreter.getInputTensor(0).shape()
         Log.d("SignDetector", "Форма входа: ${inShape.toList()}")
 
-        // Автоопределение формата (NCHW или NHWC)
+        // Автоопределение формата: NCHW ([1, 3, H, W]) или NHWC ([1, H, W, 3])
         if (inShape.size == 4) {
             if (inShape[1] == 3) {
                 isNCHW = true
@@ -76,7 +100,6 @@ class TrafficSignDetector(
         lbCanvas = Canvas(letterbox)
 
         Log.d("SignDetector", "Выход: ${outShape.toList()} ${interpreter.getOutputTensor(0).dataType()}")
-        Log.d("SignDetector", "Классов в labels.txt: ${labels.size}")
         Log.d("SignDetector", "Формат входа: ${if (isNCHW) "NCHW" else "NHWC"}, H=$inH, W=$inW")
     }
 
@@ -84,7 +107,6 @@ class TrafficSignDetector(
     fun detect(src: Bitmap, confThreshold: Float = 0.4f, iouThreshold: Float = 0.5f): List<Detection> {
         if (closed) return emptyList()
 
-        // 1. letterbox
         val scale = minOf(inW.toFloat() / src.width, inH.toFloat() / src.height)
         val newW = src.width * scale
         val newH = src.height * scale
@@ -93,12 +115,10 @@ class TrafficSignDetector(
         lbCanvas.drawColor(Color.rgb(114, 114, 114))
         lbCanvas.drawBitmap(src, null, RectF(padX, padY, padX + newW, padY + newH), paint)
 
-        // 2. пиксели -> float (с учетом формата)
         letterbox.getPixels(pixels, 0, inW, 0, 0, inW, inH)
         inputBuffer.rewind()
 
         if (isNCHW) {
-            // Если NCHW: сначала все красные, потом все зеленые, потом все синие
             for (c in 0 until 3) {
                 for (p in pixels) {
                     val color = when(c) {
@@ -110,7 +130,6 @@ class TrafficSignDetector(
                 }
             }
         } else {
-            // Если NHWC: пишем попиксельно R, G, B подряд
             for (p in pixels) {
                 inputBuffer.putFloat(((p shr 16) and 0xFF) / 255f)
                 inputBuffer.putFloat(((p shr 8) and 0xFF) / 255f)
@@ -119,10 +138,7 @@ class TrafficSignDetector(
         }
         inputBuffer.rewind()
 
-        // 3. модель
         interpreter.run(inputBuffer, output)
-
-        // 4. разбор результата
         return postprocess(src.width, src.height, scale, padX, padY, confThreshold, iouThreshold)
     }
 
@@ -165,7 +181,7 @@ class TrafficSignDetector(
             val x2 = ((cx + w / 2 - padX) / scale).coerceIn(0f, srcW.toFloat())
             val y2 = ((cy + h / 2 - padY) / scale).coerceIn(0f, srcH.toFloat())
             val id = r[5].toInt()
-            Detection(id, labels.getOrElse(id) { "class $id" }, r[4], RectF(x1, y1, x2, y2))
+            Detection(id, labelsEn.getOrElse(id) { "class $id" }, r[4], RectF(x1, y1, x2, y2))
         }
 
         val sorted = candidates.sortedByDescending { it.score }

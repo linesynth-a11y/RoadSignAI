@@ -8,30 +8,37 @@ import java.util.Locale
 class SignSpeaker(context: Context) {
     private var tts: TextToSpeech? = null
     private var ready = false
+    private var isRussianLang = true // Запоминаем текущий язык
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
-            Log.d("SignSpeaker", "Статус инициализации TTS: $status (0 = SUCCESS, -1 = ERROR)")
             if (status == TextToSpeech.SUCCESS) {
-                val result = tts?.setLanguage(Locale("ru", "RU"))
-                Log.d("SignSpeaker", "Результат установки языка: $result")
-                ready = result != TextToSpeech.LANG_MISSING_DATA &&
-                        result != TextToSpeech.LANG_NOT_SUPPORTED
-                Log.d("SignSpeaker", "Готов ли говорить: $ready")
+                applyLanguage() // Применяем язык, когда движок готов
             }
         }
     }
 
+    fun setLanguage(isRussian: Boolean) {
+        isRussianLang = isRussian
+        applyLanguage()
+    }
+
+    private fun applyLanguage() {
+        val result = tts?.setLanguage(if (isRussianLang) Locale("ru", "RU") else Locale.US)
+        ready = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
+        if (!ready) {
+            Log.e("SignSpeaker", "Ошибка языка TTS. Код: $result")
+        }
+    }
+
     fun speak(text: String) {
-        Log.d("SignSpeaker", "Вызов speak(), ready = $ready")
         if (ready) {
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sign")
-        } else {
-            Log.e("SignSpeaker", "TTS не готов! Нет языка или движка.")
         }
     }
 
     fun shutdown() {
+        ready = false
         tts?.stop()
         tts?.shutdown()
     }

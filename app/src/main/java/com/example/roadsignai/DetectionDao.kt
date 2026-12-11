@@ -1,0 +1,15 @@
+package com.example.roadsignai
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface DetectionDao {
+    @Insert
+    suspend fun insert(detection: DetectionEntity)
+
+    @Query("SELECT * FROM detection_history ORDER BY timestamp DESC")
+    fun getAllHistory(): Flow<List<DetectionEntity>>
+}
