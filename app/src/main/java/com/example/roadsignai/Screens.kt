@@ -64,7 +64,9 @@ fun MainScreen(navController: NavController, isRussian: Boolean) {
                 onClick = { navController.navigate("history") },
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = Color.White
+                )
             ) { Text(strings.btnHistory) }
 
             Spacer(Modifier.height(16.dp))
@@ -97,7 +99,13 @@ fun ScreenFrame(title: String, navController: NavController, isRussian: Boolean,
         TextButton(onClick = { navController.popBackStack() }) {
             Text(strings.btnBack, color = DromRed)
         }
-        Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 16.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            modifier = Modifier.padding(bottom = 16.dp)
+        )
         content()
     }
 }
@@ -123,7 +131,7 @@ fun HistoryScreen(navController: NavController, isRussian: Boolean) {
     ScreenFrame(strings.titleHistory, navController, isRussian) {
         if (history.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(strings.emptyHistory, style = MaterialTheme.typography.bodyLarge, color = Color.Gray)
+                Text(strings.emptyHistory, style = MaterialTheme.typography.bodyLarge, color = Color.LightGray)
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -139,7 +147,7 @@ fun HistoryScreen(navController: NavController, isRussian: Boolean) {
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
                             Spacer(Modifier.height(8.dp))
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("${strings.confidence} ${(item.score * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
@@ -159,7 +167,7 @@ fun SettingsScreen(navController: NavController, isRussian: Boolean, onLanguageC
     var threshold by remember { mutableStateOf(0.5f) }
 
     ScreenFrame(strings.titleSettings, navController, isRussian) {
-        Text("${strings.thresholdLabel} ${(threshold * 100).toInt()}%")
+        Text("${strings.thresholdLabel} ${(threshold * 100).toInt()}%", color = Color.White)
         Slider(value = threshold, onValueChange = { threshold = it }, colors = SliderDefaults.colors(thumbColor = DromRed, activeTrackColor = DromRed))
 
         Spacer(Modifier.height(32.dp))
@@ -167,15 +175,15 @@ fun SettingsScreen(navController: NavController, isRussian: Boolean, onLanguageC
         Spacer(Modifier.height(16.dp))
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(strings.languageLabel, style = MaterialTheme.typography.bodyLarge)
+            Text(strings.languageLabel, style = MaterialTheme.typography.bodyLarge, color = Color.White)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("RU")
+                Text("RU", color = Color.White)
                 Switch(
                     checked = !isRussian,
                     onCheckedChange = { onLanguageChange(!it) },
                     colors = SwitchDefaults.colors(checkedThumbColor = DromRed, checkedTrackColor = DromRed.copy(alpha = 0.5f))
                 )
-                Text("EN")
+                Text("EN", color = Color.White)
             }
         }
     }

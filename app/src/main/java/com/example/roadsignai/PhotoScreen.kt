@@ -85,7 +85,8 @@ fun PhotoScreen(navController: NavController, isRussian: Boolean) {
             Text(
                 text = if (isRussian) "Распознавание фото" else "Photo Recognition",
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = Color.White
             )
             // Пустое место для баланса
             Spacer(modifier = Modifier.width(48.dp))
