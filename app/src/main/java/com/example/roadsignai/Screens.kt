@@ -75,19 +75,6 @@ fun ScreenFrame(
     }
 }
 
-// Заглушка камеры. На шаге 3 её удалим и заменим настоящей камерой.
-@Composable
-fun CameraScreen(navController: NavController) {
-    ScreenFrame("Камера", navController) {
-        Text("Здесь будет видеопоток (шаг 3)")
-        Spacer(Modifier.weight(1f))
-        Button(
-            onClick = { navController.popBackStack() },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Стоп") }
-    }
-}
-
 @Composable
 fun HistoryScreen(navController: NavController) {
     ScreenFrame("История", navController) {

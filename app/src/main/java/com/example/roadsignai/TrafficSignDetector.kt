@@ -1,0 +1,192 @@
+package com.example.roadsignai
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.util.Log
+import org.tensorflow.lite.Interpreter
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+data class Detection(
+    val classId: Int,
+    val label: String,
+    val score: Float,
+    val box: RectF   // координаты в исходном кадре
+)
+
+class TrafficSignDetector(
+    context: Context,
+    modelName: String = "signs.tflite",
+    labelsName: String = "labels.txt"
+) {
+    private val interpreter: Interpreter
+    val labels: List<String>
+    private val inW: Int
+    private val inH: Int
+    private val isNCHW: Boolean
+    private val inputBuffer: ByteBuffer
+    private val pixels: IntArray
+    private val letterbox: Bitmap
+    private val lbCanvas: Canvas
+    private val outShape: IntArray
+    private val output: Array<Array<FloatArray>>
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var closed = false
+
+    init {
+        val bytes = context.assets.open(modelName).use { it.readBytes() }
+        val modelBuf = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+        modelBuf.put(bytes)
+        modelBuf.rewind()
+
+        interpreter = Interpreter(modelBuf, Interpreter.Options().apply { setNumThreads(4) })
+        labels = context.assets.open(labelsName).bufferedReader().readLines()
+            .filter { it.isNotBlank() }
+
+        val inShape = interpreter.getInputTensor(0).shape()
+        Log.d("SignDetector", "Форма входа: ${inShape.toList()}")
+
+        // Автоопределение формата (NCHW или NHWC)
+        if (inShape.size == 4) {
+            if (inShape[1] == 3) {
+                isNCHW = true
+                inH = inShape[2]
+                inW = inShape[3]
+            } else {
+                isNCHW = false
+                inH = inShape[1]
+                inW = inShape[2]
+            }
+        } else {
+            isNCHW = false
+            inH = 640
+            inW = 640
+        }
+
+        outShape = interpreter.getOutputTensor(0).shape()
+        output = Array(1) { Array(outShape[1]) { FloatArray(outShape[2]) } }
+
+        inputBuffer = ByteBuffer.allocateDirect(4 * inW * inH * 3).order(ByteOrder.nativeOrder())
+        pixels = IntArray(inW * inH)
+        letterbox = Bitmap.createBitmap(inW, inH, Bitmap.Config.ARGB_8888)
+        lbCanvas = Canvas(letterbox)
+
+        Log.d("SignDetector", "Выход: ${outShape.toList()} ${interpreter.getOutputTensor(0).dataType()}")
+        Log.d("SignDetector", "Классов в labels.txt: ${labels.size}")
+        Log.d("SignDetector", "Формат входа: ${if (isNCHW) "NCHW" else "NHWC"}, H=$inH, W=$inW")
+    }
+
+    @Synchronized
+    fun detect(src: Bitmap, confThreshold: Float = 0.4f, iouThreshold: Float = 0.5f): List<Detection> {
+        if (closed) return emptyList()
+
+        // 1. letterbox
+        val scale = minOf(inW.toFloat() / src.width, inH.toFloat() / src.height)
+        val newW = src.width * scale
+        val newH = src.height * scale
+        val padX = (inW - newW) / 2f
+        val padY = (inH - newH) / 2f
+        lbCanvas.drawColor(Color.rgb(114, 114, 114))
+        lbCanvas.drawBitmap(src, null, RectF(padX, padY, padX + newW, padY + newH), paint)
+
+        // 2. пиксели -> float (с учетом формата)
+        letterbox.getPixels(pixels, 0, inW, 0, 0, inW, inH)
+        inputBuffer.rewind()
+
+        if (isNCHW) {
+            // Если NCHW: сначала все красные, потом все зеленые, потом все синие
+            for (c in 0 until 3) {
+                for (p in pixels) {
+                    val color = when(c) {
+                        0 -> (p shr 16) and 0xFF
+                        1 -> (p shr 8) and 0xFF
+                        else -> p and 0xFF
+                    }
+                    inputBuffer.putFloat(color / 255f)
+                }
+            }
+        } else {
+            // Если NHWC: пишем попиксельно R, G, B подряд
+            for (p in pixels) {
+                inputBuffer.putFloat(((p shr 16) and 0xFF) / 255f)
+                inputBuffer.putFloat(((p shr 8) and 0xFF) / 255f)
+                inputBuffer.putFloat((p and 0xFF) / 255f)
+            }
+        }
+        inputBuffer.rewind()
+
+        // 3. модель
+        interpreter.run(inputBuffer, output)
+
+        // 4. разбор результата
+        return postprocess(src.width, src.height, scale, padX, padY, confThreshold, iouThreshold)
+    }
+
+    private fun postprocess(
+        srcW: Int, srcH: Int, scale: Float, padX: Float, padY: Float,
+        confThreshold: Float, iouThreshold: Float
+    ): List<Detection> {
+        val a = outShape[1]
+        val b = outShape[2]
+        val channelsFirst = a < b
+        val numBoxes = if (channelsFirst) b else a
+        val numCh = if (channelsFirst) a else b
+        val numClasses = numCh - 4
+        val out = output[0]
+        fun v(c: Int, i: Int): Float = if (channelsFirst) out[c][i] else out[i][c]
+
+        val raw = ArrayList<FloatArray>()
+        var maxCoord = 0f
+        for (i in 0 until numBoxes) {
+            var best = -1
+            var bestScore = 0f
+            for (c in 0 until numClasses) {
+                val s = v(4 + c, i)
+                if (s > bestScore) { bestScore = s; best = c }
+            }
+            if (best < 0 || bestScore < confThreshold) continue
+            val cx = v(0, i); val cy = v(1, i); val w = v(2, i); val h = v(3, i)
+            maxCoord = maxOf(maxCoord, cx, cy, w, h)
+            raw.add(floatArrayOf(cx, cy, w, h, bestScore, best.toFloat()))
+        }
+
+        val sx = if (maxCoord <= 1.5f) inW.toFloat() else 1f
+        val sy = if (maxCoord <= 1.5f) inH.toFloat() else 1f
+
+        val candidates = raw.map { r ->
+            val cx = r[0] * sx; val cy = r[1] * sy
+            val w = r[2] * sx; val h = r[3] * sy
+            val x1 = ((cx - w / 2 - padX) / scale).coerceIn(0f, srcW.toFloat())
+            val y1 = ((cy - h / 2 - padY) / scale).coerceIn(0f, srcH.toFloat())
+            val x2 = ((cx + w / 2 - padX) / scale).coerceIn(0f, srcW.toFloat())
+            val y2 = ((cy + h / 2 - padY) / scale).coerceIn(0f, srcH.toFloat())
+            val id = r[5].toInt()
+            Detection(id, labels.getOrElse(id) { "class $id" }, r[4], RectF(x1, y1, x2, y2))
+        }
+
+        val sorted = candidates.sortedByDescending { it.score }
+        val kept = ArrayList<Detection>()
+        for (d in sorted) {
+            if (kept.none { iou(it.box, d.box) > iouThreshold }) kept.add(d)
+        }
+        return kept
+    }
+
+    private fun iou(a: RectF, b: RectF): Float {
+        val l = maxOf(a.left, b.left); val t = maxOf(a.top, b.top)
+        val r = minOf(a.right, b.right); val btm = minOf(a.bottom, b.bottom)
+        val inter = maxOf(0f, r - l) * maxOf(0f, btm - t)
+        val union = a.width() * a.height() + b.width() * b.height() - inter
+        return if (union <= 0f) 0f else inter / union
+    }
+
+    @Synchronized
+    fun close() {
+        closed = true
+        interpreter.close()
+    }
+}

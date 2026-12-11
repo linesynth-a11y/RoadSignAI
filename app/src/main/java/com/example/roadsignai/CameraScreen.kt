@@ -1,0 +1,202 @@
+package com.example.roadsignai
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import androidx.navigation.NavController
+import java.util.concurrent.Executors
+
+@Composable
+fun CameraScreen(navController: NavController) {
+    val context = LocalContext.current
+    val lifecycleOwner = context as LifecycleOwner
+    val mainExecutor = ContextCompat.getMainExecutor(context)
+
+    val speaker = remember { SignSpeaker(context) }
+    val detector = remember { TrafficSignDetector(context) }
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+
+    var detections by remember { mutableStateOf<List<Detection>>(emptyList()) }
+    var frameW by remember { mutableStateOf(1) }
+    var frameH by remember { mutableStateOf(1) }
+    var fps by remember { mutableStateOf(0) }
+
+    var hasPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> hasPermission = granted }
+
+    LaunchedEffect(Unit) {
+        if (!hasPermission) launcher.launch(Manifest.permission.CAMERA)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            try { ProcessCameraProvider.getInstance(context).get().unbindAll() } catch (_: Exception) {}
+            analysisExecutor.shutdown()
+            detector.close()
+            speaker.shutdown()
+        }
+    }
+
+    val textPaint = remember {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.GREEN
+            textSize = 42f
+            isFakeBoldText = true
+            setShadowLayer(6f, 0f, 0f, android.graphics.Color.BLACK)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (hasPermission) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    val previewView = PreviewView(ctx)
+                    previewView.scaleType = PreviewView.ScaleType.FIT_CENTER
+                    val providerFuture = ProcessCameraProvider.getInstance(ctx)
+                    providerFuture.addListener({
+                        val provider = providerFuture.get()
+                        val preview = Preview.Builder().build().also {
+                            it.setSurfaceProvider(previewView.surfaceProvider)
+                        }
+
+                        val analysis = ImageAnalysis.Builder()
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                            .build()
+
+                        var lastTime = System.nanoTime()
+                        analysis.setAnalyzer(analysisExecutor) { proxy ->
+                            try {
+                                var bmp: Bitmap = proxy.toBitmap()
+                                val rotation = proxy.imageInfo.rotationDegrees
+                                if (rotation != 0) {
+                                    val m = Matrix().apply { postRotate(rotation.toFloat()) }
+                                    bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                                }
+                                val result = detector.detect(bmp, 0.4f)
+
+                                val now = System.nanoTime()
+                                val currentFps = (1_000_000_000.0 / (now - lastTime)).toInt()
+                                lastTime = now
+                                val w = bmp.width
+                                val h = bmp.height
+                                mainExecutor.execute {
+                                    detections = result
+                                    frameW = w
+                                    frameH = h
+                                    fps = currentFps
+                                }
+                            } catch (e: Exception) {
+                                Log.e("SignDetector", "Ошибка анализа кадра", e)
+                            } finally {
+                                proxy.close()
+                            }
+                        }
+
+                        provider.unbindAll()
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            analysis
+                        )
+                    }, ContextCompat.getMainExecutor(ctx))
+                    previewView
+                }
+            )
+
+            // Слой с рамками поверх видео
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val scale = minOf(size.width / frameW, size.height / frameH)
+                val offX = (size.width - frameW * scale) / 2f
+                val offY = (size.height - frameH * scale) / 2f
+                detections.forEach { d ->
+                    val left = offX + d.box.left * scale
+                    val top = offY + d.box.top * scale
+                    drawRect(
+                        color = Color.Green,
+                        topLeft = Offset(left, top),
+                        size = Size(d.box.width() * scale, d.box.height() * scale),
+                        style = Stroke(width = 5f)
+                    )
+                    drawContext.canvas.nativeCanvas.drawText(
+                        "${d.label} ${(d.score * 100).toInt()}%",
+                        left, maxOf(top - 10f, 45f), textPaint
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Нужен доступ к камере")
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) {
+                    Text("Разрешить")
+                }
+            }
+        }
+
+        Text(
+            "FPS: $fps",
+            color = Color.White,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(top = 40.dp, start = 16.dp)
+                .background(Color(0x99000000))
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(24.dp)
+                .fillMaxWidth()
+        ) {
+            OutlinedButton(
+                onClick = { speaker.speak("Ограничение скорости 50") },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Тест голоса") }
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { navController.popBackStack() },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Стоп") }
+        }
+    }
+}
