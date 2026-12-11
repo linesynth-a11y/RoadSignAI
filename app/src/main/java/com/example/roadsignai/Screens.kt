@@ -53,7 +53,7 @@ fun MainScreen(navController: NavController, isRussian: Boolean) {
 
             Spacer(Modifier.height(16.dp))
             OutlinedButton(
-                onClick = { },
+                onClick = { navController.navigate("photo") },
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)

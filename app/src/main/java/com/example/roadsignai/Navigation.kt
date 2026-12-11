@@ -14,6 +14,7 @@ fun AppNavigation() {
         composable("main") { MainScreen(navController, isRussian = isRussian) }
         composable("camera") { CameraScreen(navController, isRussian = isRussian) }
         composable("history") { HistoryScreen(navController, isRussian = isRussian) }
+        composable("photo") { PhotoScreen(navController, isRussian = isRussian) }
         composable("settings") {
             SettingsScreen(
                 navController = navController,
