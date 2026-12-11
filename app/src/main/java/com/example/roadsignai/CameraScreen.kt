@@ -17,6 +17,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,16 +28,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.navigation.NavController
 import kotlinx.coroutines.launch
+import androidx.compose.material3.SwitchDefaults
 import java.util.concurrent.Executors
 
 @Composable
 fun CameraScreen(navController: NavController, isRussian: Boolean) {
+    val strings = if (isRussian) StringsRu else StringsEn
     val context = LocalContext.current
     val lifecycleOwner = context as LifecycleOwner
     val mainExecutor = ContextCompat.getMainExecutor(context)
@@ -93,7 +97,7 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
 
     val textPaint = remember {
         android.graphics.Paint().apply {
-            color = android.graphics.Color.GREEN
+            color = 0xFFD0021B.toInt()
             textSize = 42f
             isFakeBoldText = true
             setShadowLayer(6f, 0f, 0f, android.graphics.Color.BLACK)
@@ -178,7 +182,7 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                     else detector.labelsEn.getOrElse(d.classId) { d.label }
 
                     drawRect(
-                        color = Color.Green,
+                        color = DromRed,
                         topLeft = Offset(left, top),
                         size = Size(d.box.width() * scale, d.box.height() * scale),
                         style = Stroke(width = 5f)
@@ -205,19 +209,47 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
         )
 
         Row(
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 40.dp, end = 16.dp)
-                .background(Color(0x99000000)).padding(horizontal = 8.dp),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 40.dp, end = 16.dp)
+                .background(Color(0x99000000), shape = RoundedCornerShape(8.dp))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Голос", color = Color.White)
+            Text(strings.voiceLabel, color = Color.White)
             Spacer(Modifier.width(8.dp))
-            Switch(checked = voiceOn, onCheckedChange = { voiceOn = it; announcer.enabled = it })
+            Switch(
+                checked = voiceOn,
+                onCheckedChange = {
+                    voiceOn = it
+                    announcer.enabled = it
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = DromRed,
+                    checkedTrackColor = DromRed.copy(alpha = 0.5f),
+                    uncheckedThumbColor = Color.LightGray,
+                    uncheckedTrackColor = Color.DarkGray
+                )
+            )
         }
 
         Column(modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp).fillMaxWidth()) {
-            OutlinedButton(onClick = { speaker.speak(if (isRussian) "Ограничение скорости 50" else "Speed limit 50") }, modifier = Modifier.fillMaxWidth()) { Text("Тест голоса") }
+            OutlinedButton(
+                onClick = { speaker.speak(if (isRussian) "Ограничение скорости 50" else "Speed limit 50") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp)
+            ) { Text(strings.btnTestVoice, color = Color.White) }
+
+
             Spacer(Modifier.height(8.dp))
-            Button(onClick = { navController.popBackStack() }, modifier = Modifier.fillMaxWidth()) { Text("Стоп") }
+
+            Button(
+                onClick = { navController.popBackStack() },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = DromRed)
+            ) { Text(strings.btnStop, fontWeight = FontWeight.Bold) }
+            Text(strings.voiceLabel, color = Color.White)
         }
     }
 }

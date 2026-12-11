@@ -11,7 +11,7 @@ fun AppNavigation() {
     var isRussian by remember { mutableStateOf(true) }
 
     NavHost(navController = navController, startDestination = "main") {
-        composable("main") { MainScreen(navController) }
+        composable("main") { MainScreen(navController, isRussian = isRussian) }
         composable("camera") { CameraScreen(navController, isRussian = isRussian) }
         composable("history") { HistoryScreen(navController, isRussian = isRussian) }
         composable("settings") {
