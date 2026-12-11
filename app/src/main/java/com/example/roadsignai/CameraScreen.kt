@@ -234,11 +234,11 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
         }
 
         Column(modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp).fillMaxWidth()) {
-            OutlinedButton(
+            /*OutlinedButton(
                 onClick = { speaker.speak(if (isRussian) "Ограничение скорости 50" else "Speed limit 50") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp)
-            ) { Text(strings.btnTestVoice, color = Color.White) }
+            ) { Text(strings.btnTestVoice, color = Color.White) }*/
 
 
             Spacer(Modifier.height(8.dp))
@@ -249,7 +249,6 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = DromRed)
             ) { Text(strings.btnStop, fontWeight = FontWeight.Bold) }
-            Text(strings.voiceLabel, color = Color.White)
         }
     }
 }

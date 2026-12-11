@@ -79,6 +79,7 @@ fun PhotoScreen(navController: NavController, isRussian: Boolean) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Spacer(modifier = Modifier.height(125.dp))
             TextButton(onClick = { navController.popBackStack() }) {
                 Text(strings.btnBack, color = DromRed)
             }

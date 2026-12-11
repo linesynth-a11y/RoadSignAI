@@ -96,6 +96,7 @@ fun MainScreen(navController: NavController, isRussian: Boolean) {
 fun ScreenFrame(title: String, navController: NavController, isRussian: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val strings = if (isRussian) StringsRu else StringsEn
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+        Spacer(modifier = Modifier.height(40.dp))
         TextButton(onClick = { navController.popBackStack() }) {
             Text(strings.btnBack, color = DromRed)
         }
