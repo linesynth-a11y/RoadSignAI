@@ -40,6 +40,8 @@ fun CameraScreen(navController: NavController) {
 
     val speaker = remember { SignSpeaker(context) }
     val detector = remember { TrafficSignDetector(context) }
+    val announcer = remember { SignAnnouncer(speaker, { d -> d.label }) }
+    var voiceOn by remember { mutableStateOf(true) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
     var detections by remember { mutableStateOf<List<Detection>>(emptyList()) }
@@ -119,6 +121,7 @@ fun CameraScreen(navController: NavController) {
                                     frameW = w
                                     frameH = h
                                     fps = currentFps
+                                    announcer.onDetections(result)
                                 }
                             } catch (e: Exception) {
                                 Log.e("SignDetector", "Ошибка анализа кадра", e)
@@ -182,6 +185,25 @@ fun CameraScreen(navController: NavController) {
                 .padding(horizontal = 8.dp, vertical = 4.dp)
         )
 
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 40.dp, end = 16.dp)
+                .background(Color(0x99000000))
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Голос", color = Color.White)
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = voiceOn,
+                onCheckedChange = {
+                    voiceOn = it
+                    announcer.enabled = it
+                }
+            )
+        }
+
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -200,3 +222,4 @@ fun CameraScreen(navController: NavController) {
         }
     }
 }
+
