@@ -88,6 +88,15 @@ fun PhotoScreen(
         }
     }
 
+    val comboTextPaint = remember {
+        Paint().apply {
+            color = android.graphics.Color.YELLOW
+            textSize = 30f
+            isFakeBoldText = true
+            setShadowLayer(6f, 0f, 0f, android.graphics.Color.BLACK)
+        }
+    }
+
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -181,9 +190,9 @@ fun PhotoScreen(
                     ) {
                         Text(
                             text = if (isRussian)
-                                "Отправьте фото дорожного знака, и чат-бот расскажет, что на нём распознано."
+                                "Отправьте фото дорожного знака или их комбинации, и чат-бот расскажет, что распознано."
                             else
-                                "Send a photo of a road sign, and the chat-bot will tell you what it recognized.",
+                                "Send a photo of a road sign or their combination, and the chat-bot will tell you what it recognized.",
                             color = Color.LightGray,
                             style = MaterialTheme.typography.bodyLarge
                         )
@@ -198,6 +207,7 @@ fun PhotoScreen(
                             bitmap = msg.bitmap,
                             detections = msg.detections,
                             textPaint = boxTextPaint,
+                            comboTextPaint = comboTextPaint,
                             isRussian = isRussian
                         )
                     is ChatMessage.BotText ->
@@ -275,8 +285,12 @@ private fun UserImageBubble(
     bitmap: Bitmap,
     detections: List<Detection>,
     textPaint: Paint,
+    comboTextPaint: Paint,
     isRussian: Boolean
 ) {
+    val combinations = remember(detections) { groupDetections(detections) }
+    val comboCount = combinations.count { it.isCombination }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End
@@ -316,6 +330,7 @@ private fun UserImageBubble(
                         val offX = (size.width - dispW) / 2f
                         val offY = (size.height - dispH) / 2f
 
+                        // Одиночные рамки знаков
                         detections.forEach { d ->
                             val left = offX + d.box.left * scale
                             val top = offY + d.box.top * scale
@@ -336,17 +351,45 @@ private fun UserImageBubble(
                                 textPaint
                             )
                         }
+
+                        // Жёлтые рамки комбинаций
+                        combinations.filter { it.isCombination }.forEach { combo ->
+                            val left = offX + combo.boundingBox.left * scale
+                            val top = offY + combo.boundingBox.top * scale
+                            val right = offX + combo.boundingBox.right * scale
+                            val bottom = offY + combo.boundingBox.bottom * scale
+
+                            drawRect(
+                                color = Color(0xFFFFC107),
+                                topLeft = Offset(left, top),
+                                size = Size(right - left, bottom - top),
+                                style = Stroke(width = 5f)
+                            )
+
+                            val comboLabel = if (isRussian) "Комбинация" else "Combo"
+                            drawContext.canvas.nativeCanvas.drawText(
+                                comboLabel,
+                                left,
+                                maxOf(top - 12f, 65f),
+                                comboTextPaint
+                            )
+                        }
                     }
                 }
             }
 
             Spacer(Modifier.height(4.dp))
             Text(
-                text = if (detections.isEmpty()) {
-                    if (isRussian) "Ваше фото" else "Your photo"
-                } else {
-                    if (isRussian) "Распознано: ${detections.size}"
-                    else "Recognized: ${detections.size}"
+                text = when {
+                    detections.isEmpty() -> if (isRussian) "Ваше фото" else "Your photo"
+                    comboCount > 0 -> if (isRussian)
+                        "Распознано: ${detections.size} (комбинаций: $comboCount)"
+                    else
+                        "Recognized: ${detections.size} (combos: $comboCount)"
+                    else -> if (isRussian)
+                        "Распознано: ${detections.size}"
+                    else
+                        "Recognized: ${detections.size}"
                 },
                 color = Color.Gray,
                 style = MaterialTheme.typography.labelSmall,
@@ -388,21 +431,44 @@ private fun buildBotReply(
             "No road signs recognized on this photo.\nTry another image or lower the confidence threshold in settings."
     }
 
-    val header = if (isRussian) "Распознаны следующие знаки:" else "Recognized signs:"
-    val shown = uniqueDetections.take(8)
+    val combinations = groupDetections(uniqueDetections)
+    val hasCombos = combinations.any { it.isCombination }
 
-    val lines = shown.mapIndexed { index, d ->
-        val name = if (isRussian)
-            detector.labelsRu.getOrElse(d.classId) { d.label }
-        else
-            detector.labelsEn.getOrElse(d.classId) { d.label }
-
-        val percent = (d.score * 100).toInt()
-        "${index + 1}. $name — $percent%"
+    val header = if (isRussian) {
+        if (hasCombos) "Распознаны следующие знаки (и их комбинации):"
+        else "Распознаны следующие знаки:"
+    } else {
+        if (hasCombos) "Recognized signs (and combinations):"
+        else "Recognized signs:"
     }
 
-    val tail = if (uniqueDetections.size > shown.size) {
-        val rest = uniqueDetections.size - shown.size
+    val shown = combinations.take(8)
+
+    val lines = shown.mapIndexed { index, combo ->
+        if (combo.isCombination) {
+            val names = combo.detections.joinToString(" + ") { d ->
+                val name = if (isRussian)
+                    detector.labelsRu.getOrElse(d.classId) { d.label }
+                else
+                    detector.labelsEn.getOrElse(d.classId) { d.label }
+                val percent = (d.score * 100).toInt()
+                "$name ($percent%)"
+            }
+            val prefix = if (isRussian) "Комбинация" else "Combination"
+            "${index + 1}. [$prefix] $names"
+        } else {
+            val d = combo.detections.first()
+            val name = if (isRussian)
+                detector.labelsRu.getOrElse(d.classId) { d.label }
+            else
+                detector.labelsEn.getOrElse(d.classId) { d.label }
+            val percent = (d.score * 100).toInt()
+            "${index + 1}. $name — $percent%"
+        }
+    }
+
+    val tail = if (combinations.size > shown.size) {
+        val rest = combinations.size - shown.size
         if (isRussian) "\n...и ещё $rest"
         else "\n...and $rest more"
     } else ""

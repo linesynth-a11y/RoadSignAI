@@ -115,6 +115,15 @@ fun CameraScreen(
         }
     }
 
+    val comboTextPaint = remember {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.YELLOW
+            textSize = 36f
+            isFakeBoldText = true
+            setShadowLayer(6f, 0f, 0f, android.graphics.Color.BLACK)
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (hasPermission) {
             AndroidView(
@@ -156,7 +165,6 @@ fun CameraScreen(
                                     )
                                 }
 
-                                // Используем общий порог уверенности
                                 val result = detector.detect(bmp, confThreshold)
 
                                 val now = System.nanoTime()
@@ -199,6 +207,7 @@ fun CameraScreen(
                 val offX = (size.width - frameW * scale) / 2f
                 val offY = (size.height - frameH * scale) / 2f
 
+                // Одиночные знаки
                 detections.forEach { d ->
                     val left = offX + d.box.left * scale
                     val top = offY + d.box.top * scale
@@ -219,6 +228,30 @@ fun CameraScreen(
                         left,
                         maxOf(top - 10f, 45f),
                         textPaint
+                    )
+                }
+
+                // Комбинации
+                val combinations = groupDetections(detections)
+                combinations.filter { it.isCombination }.forEach { combo ->
+                    val left = offX + combo.boundingBox.left * scale
+                    val top = offY + combo.boundingBox.top * scale
+                    val right = offX + combo.boundingBox.right * scale
+                    val bottom = offY + combo.boundingBox.bottom * scale
+
+                    drawRect(
+                        color = Color(0xFFFFC107),
+                        topLeft = Offset(left, top),
+                        size = Size(right - left, bottom - top),
+                        style = Stroke(width = 6f)
+                    )
+
+                    val comboLabel = if (isRussian) "Комбинация" else "Combo"
+                    drawContext.canvas.nativeCanvas.drawText(
+                        comboLabel,
+                        left,
+                        maxOf(top - 14f, 80f),
+                        comboTextPaint
                     )
                 }
             }
