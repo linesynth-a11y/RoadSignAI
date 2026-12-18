@@ -35,11 +35,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.navigation.NavController
 import kotlinx.coroutines.launch
-import androidx.compose.material3.SwitchDefaults
 import java.util.concurrent.Executors
 
 @Composable
-fun CameraScreen(navController: NavController, isRussian: Boolean) {
+fun CameraScreen(
+    navController: NavController,
+    isRussian: Boolean,
+    confThreshold: Float
+) {
     val strings = if (isRussian) StringsRu else StringsEn
     val context = LocalContext.current
     val lifecycleOwner = context as LifecycleOwner
@@ -51,7 +54,6 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
     val detector = remember { TrafficSignDetector(context) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
-    // Используем mutableIntStateOf для целых чисел (убирает предупреждения)
     var detections by remember { mutableStateOf<List<Detection>>(emptyList()) }
     var frameW by remember { mutableIntStateOf(1) }
     var frameH by remember { mutableIntStateOf(1) }
@@ -71,16 +73,23 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
             },
             onStableDetection = { d ->
                 scope.launch {
-                    db.detectionDao().insert(DetectionEntity(classId = d.classId, score = d.score))
+                    db.detectionDao().insert(
+                        DetectionEntity(classId = d.classId, score = d.score)
+                    )
                 }
             }
         )
     }
 
     var hasPermission by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+        )
     }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> hasPermission = granted }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> hasPermission = granted }
 
     LaunchedEffect(Unit) {
         if (!hasPermission) launcher.launch(Manifest.permission.CAMERA)
@@ -88,7 +97,9 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
 
     DisposableEffect(Unit) {
         onDispose {
-            try { ProcessCameraProvider.getInstance(context).get().unbindAll() } catch (_: Exception) {}
+            try {
+                ProcessCameraProvider.getInstance(context).get().unbindAll()
+            } catch (_: Exception) {}
             analysisExecutor.shutdown()
             detector.close()
             speaker.shutdown()
@@ -112,15 +123,17 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                     val previewView = PreviewView(ctx)
                     previewView.scaleType = PreviewView.ScaleType.FIT_CENTER
                     val providerFuture = ProcessCameraProvider.getInstance(ctx)
+
                     providerFuture.addListener({
                         val provider = providerFuture.get()
-                        val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                        val preview = Preview.Builder().build().also {
+                            it.setSurfaceProvider(previewView.surfaceProvider)
+                        }
 
-                        // Новый способ задать разрешение (вместо устаревшего setTargetResolution)
                         val resolutionSelector = ResolutionSelector.Builder()
                             .setResolutionStrategy(
                                 ResolutionStrategy(
-                                    android.util.Size(640, 640), // Явно указываем android.util.Size
+                                    android.util.Size(640, 640),
                                     ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                                 )
                             ).build()
@@ -138,15 +151,20 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                                 val rotation = proxy.imageInfo.rotationDegrees
                                 if (rotation != 0) {
                                     val m = Matrix().apply { postRotate(rotation.toFloat()) }
-                                    bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                                    bmp = Bitmap.createBitmap(
+                                        bmp, 0, 0, bmp.width, bmp.height, m, true
+                                    )
                                 }
-                                val result = detector.detect(bmp, 0.4f)
+
+                                // Используем общий порог уверенности
+                                val result = detector.detect(bmp, confThreshold)
 
                                 val now = System.nanoTime()
                                 val currentFps = (1_000_000_000.0 / (now - lastTime)).toInt()
                                 lastTime = now
                                 val w = bmp.width
                                 val h = bmp.height
+
                                 mainExecutor.execute {
                                     detections = result
                                     frameW = w
@@ -162,15 +180,22 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                         }
 
                         provider.unbindAll()
-                        provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            analysis
+                        )
                     }, ContextCompat.getMainExecutor(ctx))
                     previewView
                 }
             )
 
             Canvas(modifier = Modifier.fillMaxSize()) {
-                // Здесь Size берется из Compose (androidx.compose.ui.geometry.Size)
-                val scale = minOf(size.width / frameW.toFloat(), size.height / frameH.toFloat())
+                val scale = minOf(
+                    size.width / frameW.toFloat(),
+                    size.height / frameH.toFloat()
+                )
                 val offX = (size.width - frameW * scale) / 2f
                 val offY = (size.height - frameH * scale) / 2f
 
@@ -178,8 +203,10 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                     val left = offX + d.box.left * scale
                     val top = offY + d.box.top * scale
 
-                    val displayLabel = if (isRussian) detector.labelsRu.getOrElse(d.classId) { d.label }
-                    else detector.labelsEn.getOrElse(d.classId) { d.label }
+                    val displayLabel = if (isRussian)
+                        detector.labelsRu.getOrElse(d.classId) { d.label }
+                    else
+                        detector.labelsEn.getOrElse(d.classId) { d.label }
 
                     drawRect(
                         color = DromRed,
@@ -189,23 +216,33 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                     )
                     drawContext.canvas.nativeCanvas.drawText(
                         "$displayLabel ${(d.score * 100).toInt()}%",
-                        left, maxOf(top - 10f, 45f), textPaint
+                        left,
+                        maxOf(top - 10f, 45f),
+                        textPaint
                     )
                 }
             }
         } else {
-            Column(modifier = Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Нужен доступ к камере")
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Нужен доступ к камере", color = Color.White)
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("Разрешить") }
+                Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) {
+                    Text("Разрешить")
+                }
             }
         }
 
         Text(
             "FPS: $fps",
             color = Color.White,
-            modifier = Modifier.align(Alignment.TopStart).padding(top = 40.dp, start = 16.dp)
-                .background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(top = 40.dp, start = 16.dp)
+                .background(Color(0x99000000))
+                .padding(horizontal = 8.dp, vertical = 4.dp)
         )
 
         Row(
@@ -233,13 +270,23 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
             )
         }
 
-        Column(modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp).fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(24.dp)
+                .fillMaxWidth()
+        ) {
             OutlinedButton(
-                onClick = { speaker.speak(if (isRussian) "Ограничение скорости 50" else "Speed limit 50") },
+                onClick = {
+                    speaker.speak(
+                        if (isRussian) "Ограничение скорости 50" else "Speed limit 50"
+                    )
+                },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp)
-            ) { Text(strings.btnTestVoice, color = Color.White) }
-
+            ) {
+                Text(strings.btnTestVoice, color = Color.White)
+            }
 
             Spacer(Modifier.height(8.dp))
 
@@ -248,8 +295,9 @@ fun CameraScreen(navController: NavController, isRussian: Boolean) {
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = DromRed)
-            ) { Text(strings.btnStop, fontWeight = FontWeight.Bold) }
-            Text(strings.voiceLabel, color = Color.White)
+            ) {
+                Text(strings.btnStop, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

@@ -1,15 +1,21 @@
 package com.example.roadsignai
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,134 +36,381 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+sealed class ChatMessage {
+    data class UserImage(
+        val bitmap: Bitmap,
+        val detections: List<Detection>
+    ) : ChatMessage()
+
+    data class BotText(val text: String) : ChatMessage()
+}
+
 @Composable
-fun PhotoScreen(navController: NavController, isRussian: Boolean) {
-    val strings = if (isRussian) StringsRu else StringsEn
+fun PhotoScreen(
+    navController: NavController,
+    isRussian: Boolean,
+    confThreshold: Float
+) {
     val context = LocalContext.current
     val detector = remember { TrafficSignDetector(context) }
+    val speaker = remember { SignSpeaker(context) }
+    val db = remember { AppDatabase.getDatabase(context) }
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
 
-    var selectedImage by remember { mutableStateOf<Bitmap?>(null) }
-    var detections by remember { mutableStateOf<List<Detection>>(emptyList()) }
+    val messages = remember { mutableStateListOf<ChatMessage>() }
     var isLoading by remember { mutableStateOf(false) }
 
-    val textPaint = remember {
-        android.graphics.Paint().apply {
-            color = 0xFFD0021B.toInt() // Красный Drom
-            textSize = 42f
+    LaunchedEffect(isRussian) {
+        speaker.setLanguage(isRussian)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            detector.close()
+            speaker.shutdown()
+        }
+    }
+
+    LaunchedEffect(messages.size, isLoading) {
+        val total = messages.size + if (isLoading) 1 else 0
+        if (total > 0) {
+            listState.animateScrollToItem(total - 1)
+        }
+    }
+
+    val boxTextPaint = remember {
+        Paint().apply {
+            color = android.graphics.Color.WHITE
+            textSize = 34f
             isFakeBoldText = true
             setShadowLayer(6f, 0f, 0f, android.graphics.Color.BLACK)
         }
     }
 
-    // Лаунчер для выбора фото из галереи
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            isLoading = true
             scope.launch {
-                // Загружаем картинку в фоновом потоке
+                isLoading = true
                 val bitmap = loadBitmapFromUri(context, uri)
                 if (bitmap != null) {
-                    // Прогоняем через нейросеть
-                    val result = withContext(Dispatchers.Default) {
-                        detector.detect(bitmap, 0.3f) // 0.3 - порог уверенности
+                    val detections = withContext(Dispatchers.Default) {
+                        detector.detect(bitmap, confThreshold)
                     }
-                    selectedImage = bitmap
-                    detections = result
+
+                    val unique = detections
+                        .sortedByDescending { it.score }
+                        .distinctBy { it.classId }
+
+                    messages.add(ChatMessage.UserImage(bitmap, unique))
+
+                    unique.forEach { d ->
+                        db.detectionDao().insert(
+                            DetectionEntity(classId = d.classId, score = d.score)
+                        )
+                    }
+
+                    val reply = buildBotReply(unique, detector, isRussian)
+                    messages.add(ChatMessage.BotText(reply))
+
+                    speaker.speak(reply.replace("\n", ". "))
+                } else {
+                    messages.add(
+                        ChatMessage.BotText(
+                            if (isRussian)
+                                "Не удалось открыть изображение. Попробуйте другое фото."
+                            else
+                                "Could not open the image. Please try another photo."
+                        )
+                    )
                 }
                 isLoading = false
             }
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         // Верхняя панель
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = { navController.popBackStack() }) {
-                Text(strings.btnBack, color = DromRed)
+                Text(
+                    text = if (isRussian) "← Назад" else "← Back",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
             }
             Text(
-                text = if (isRussian) "Распознавание фото" else "Photo Recognition",
+                text = if (isRussian) "Чат-бот" else "Chat-bot",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = Color.White
+                color = Color.White,
+                modifier = Modifier.padding(start = 4.dp)
             )
-            // Пустое место для баланса
-            Spacer(modifier = Modifier.width(48.dp))
         }
 
-        // Кнопка выбора фото
-        Button(
-            onClick = { imagePickerLauncher.launch("image/*") },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(50.dp),
-            shape = RoundedCornerShape(8.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = DromRed)
+        HorizontalDivider(color = Color.DarkGray.copy(alpha = 0.5f))
+
+        // Лента сообщений
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(vertical = 12.dp)
         ) {
-            Text(if (isRussian) "Выбрать фото из галереи" else "Select Photo from Gallery")
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Область отображения фото
-        Box(
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(color = DromRed)
-                Text(if (isRussian) "Нейросеть анализирует..." else "Analyzing...", modifier = Modifier.padding(top = 60.dp), color = Color.White)
-            } else if (selectedImage != null) {
-                val bmp = selectedImage!!
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "Selected Photo",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit
-                )
-
-                // Рисуем рамки поверх фото
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val scale = minOf(size.width / bmp.width, size.height / bmp.height)
-                    val offX = (size.width - bmp.width * scale) / 2f
-                    val offY = (size.height - bmp.height * scale) / 2f
-
-                    detections.forEach { d ->
-                        val left = offX + d.box.left * scale
-                        val top = offY + d.box.top * scale
-
-                        val displayLabel = if (isRussian) detector.labelsRu.getOrElse(d.classId) { d.label }
-                        else detector.labelsEn.getOrElse(d.classId) { d.label }
-
-                        drawRect(
-                            color = DromRed,
-                            topLeft = Offset(left, top),
-                            size = Size(d.box.width() * scale, d.box.height() * scale),
-                            style = Stroke(width = 5f)
-                        )
-                        drawContext.canvas.nativeCanvas.drawText(
-                            "$displayLabel ${(d.score * 100).toInt()}%",
-                            left, maxOf(top - 10f, 45f), textPaint
+            if (messages.isEmpty() && !isLoading) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 60.dp, start = 16.dp, end = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isRussian)
+                                "Отправьте фото дорожного знака, и чат-бот расскажет, что на нём распознано."
+                            else
+                                "Send a photo of a road sign, and the chat-bot will tell you what it recognized.",
+                            color = Color.LightGray,
+                            style = MaterialTheme.typography.bodyLarge
                         )
                     }
                 }
-            } else {
-                Text(
-                    if (isRussian) "Фото не выбрано" else "No photo selected",
-                    color = Color.Gray
-                )
+            }
+
+            items(messages) { msg ->
+                when (msg) {
+                    is ChatMessage.UserImage ->
+                        UserImageBubble(
+                            bitmap = msg.bitmap,
+                            detections = msg.detections,
+                            textPaint = boxTextPaint,
+                            isRussian = isRussian
+                        )
+                    is ChatMessage.BotText ->
+                        BotTextBubble(msg.text)
+                }
+            }
+
+            if (isLoading) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Start
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = if (isRussian) "Чат-бот анализирует фото..." else "Chat-bot is analyzing...",
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Нижняя панель ввода
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 4.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = { imagePickerLauncher.launch("image/*") },
+                    enabled = !isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text(
+                        text = if (isRussian) "📷 Отправить фото боту" else "📷 Send photo to bot",
+                        fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }
 }
 
-// Вспомогательная функция для загрузки картинки с правильным поворотом
-private fun loadBitmapFromUri(context: android.content.Context, uri: Uri): Bitmap? {
+@Composable
+private fun UserImageBubble(
+    bitmap: Bitmap,
+    detections: List<Detection>,
+    textPaint: Paint,
+    isRussian: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End
+    ) {
+        Column(
+            horizontalAlignment = Alignment.End,
+            modifier = Modifier.widthIn(max = 280.dp)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(6.dp)
+                        .fillMaxWidth()
+                        .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
+                ) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "User photo",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit
+                    )
+
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val scale = minOf(
+                            size.width / bitmap.width.toFloat(),
+                            size.height / bitmap.height.toFloat()
+                        )
+                        val dispW = bitmap.width * scale
+                        val dispH = bitmap.height * scale
+                        val offX = (size.width - dispW) / 2f
+                        val offY = (size.height - dispH) / 2f
+
+                        detections.forEach { d ->
+                            val left = offX + d.box.left * scale
+                            val top = offY + d.box.top * scale
+                            val right = offX + d.box.right * scale
+                            val bottom = offY + d.box.bottom * scale
+
+                            drawRect(
+                                color = Color(0xFFFF3B30),
+                                topLeft = Offset(left, top),
+                                size = Size(right - left, bottom - top),
+                                style = Stroke(width = 4f)
+                            )
+
+                            drawContext.canvas.nativeCanvas.drawText(
+                                "${(d.score * 100).toInt()}%",
+                                left,
+                                maxOf(top - 8f, 34f),
+                                textPaint
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (detections.isEmpty()) {
+                    if (isRussian) "Ваше фото" else "Your photo"
+                } else {
+                    if (isRussian) "Распознано: ${detections.size}"
+                    else "Recognized: ${detections.size}"
+                },
+                color = Color.Gray,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(end = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BotTextBubble(text: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Text(
+                text = text,
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+            )
+        }
+    }
+}
+
+private fun buildBotReply(
+    uniqueDetections: List<Detection>,
+    detector: TrafficSignDetector,
+    isRussian: Boolean
+): String {
+    if (uniqueDetections.isEmpty()) {
+        return if (isRussian)
+            "На фото знаки не распознаны.\nПопробуйте другое изображение или снизьте порог уверенности в настройках."
+        else
+            "No road signs recognized on this photo.\nTry another image or lower the confidence threshold in settings."
+    }
+
+    val header = if (isRussian) "Распознаны следующие знаки:" else "Recognized signs:"
+    val shown = uniqueDetections.take(8)
+
+    val lines = shown.mapIndexed { index, d ->
+        val name = if (isRussian)
+            detector.labelsRu.getOrElse(d.classId) { d.label }
+        else
+            detector.labelsEn.getOrElse(d.classId) { d.label }
+
+        val percent = (d.score * 100).toInt()
+        "${index + 1}. $name — $percent%"
+    }
+
+    val tail = if (uniqueDetections.size > shown.size) {
+        val rest = uniqueDetections.size - shown.size
+        if (isRussian) "\n...и ещё $rest"
+        else "\n...and $rest more"
+    } else ""
+
+    return "$header\n${lines.joinToString("\n")}$tail"
+}
+
+private fun loadBitmapFromUri(context: Context, uri: Uri): Bitmap? {
     return try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val source = ImageDecoder.createSource(context.contentResolver, uri)

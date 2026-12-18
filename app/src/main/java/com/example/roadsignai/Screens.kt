@@ -27,21 +27,33 @@ import java.util.Locale
 @Composable
 fun MainScreen(navController: NavController, isRussian: Boolean) {
     val strings = if (isRussian) StringsRu else StringsEn
-    val countries = if (isRussian) listOf("Германия", "Россия", "Китай", "Канада")
-    else listOf("Germany", "Russia", "China", "Canada")
+    val countries = if (isRussian)
+        listOf("Германия", "Россия", "Китай", "Канада")
+    else
+        listOf("Germany", "Russia", "China", "Canada")
     var country by remember(isRussian) { mutableStateOf(countries[0]) }
     var menuOpen by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Image(painter = painterResource(id = R.drawable.bg_signs), contentDescription = null,
-            modifier = Modifier.fillMaxSize().alpha(0.1f), contentScale = ContentScale.Crop)
+        // Если R.drawable.bg_signs вызывает ошибку AAPT — закомментируйте блок Image ниже
+        Image(
+            painter = painterResource(id = R.drawable.bg_signs),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize().alpha(0.1f),
+            contentScale = ContentScale.Crop
+        )
 
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(strings.appName, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = DromRed)
+            Text(
+                strings.appName,
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold,
+                color = DromRed
+            )
             Spacer(Modifier.height(32.dp))
 
             Button(
@@ -49,7 +61,9 @@ fun MainScreen(navController: NavController, isRussian: Boolean) {
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = DromRed)
-            ) { Text(strings.btnStart, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+            ) {
+                Text(strings.btnStart, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
 
             Spacer(Modifier.height(16.dp))
             OutlinedButton(
@@ -64,9 +78,7 @@ fun MainScreen(navController: NavController, isRussian: Boolean) {
                 onClick = { navController.navigate("history") },
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = Color.White
-                )
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
             ) { Text(strings.btnHistory) }
 
             Spacer(Modifier.height(16.dp))
@@ -84,7 +96,10 @@ fun MainScreen(navController: NavController, isRussian: Boolean) {
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     countries.forEach { c ->
-                        DropdownMenuItem(text = { Text(c) }, onClick = { country = c; menuOpen = false })
+                        DropdownMenuItem(
+                            text = { Text(c) },
+                            onClick = { country = c; menuOpen = false }
+                        )
                     }
                 }
             }
@@ -93,9 +108,19 @@ fun MainScreen(navController: NavController, isRussian: Boolean) {
 }
 
 @Composable
-fun ScreenFrame(title: String, navController: NavController, isRussian: Boolean, content: @Composable ColumnScope.() -> Unit) {
+fun ScreenFrame(
+    title: String,
+    navController: NavController,
+    isRussian: Boolean,
+    content: @Composable ColumnScope.() -> Unit
+) {
     val strings = if (isRussian) StringsRu else StringsEn
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(16.dp)
+    ) {
         TextButton(onClick = { navController.popBackStack() }) {
             Text(strings.btnBack, color = DromRed)
         }
@@ -117,16 +142,23 @@ fun HistoryScreen(navController: NavController, isRussian: Boolean) {
     val db = remember { AppDatabase.getDatabase(context) }
 
     val labelsEn = remember {
-        try { context.assets.open("labels.txt").bufferedReader().readLines().filter { it.isNotBlank() } } catch (e: Exception) { emptyList() }
+        try {
+            context.assets.open("labels.txt").bufferedReader().readLines().filter { it.isNotBlank() }
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
     val labelsRu = remember {
         try {
             val ru = context.assets.open("labels_ru.txt").bufferedReader().readLines().filter { it.isNotBlank() }
             if (ru.size == labelsEn.size) ru else labelsEn
-        } catch (e: Exception) { labelsEn }
+        } catch (e: Exception) {
+            labelsEn
+        }
     }
 
-    val history by db.detectionDao().getAllHistory().collectAsStateWithLifecycle(initialValue = emptyList())
+    val history by db.detectionDao().getAllHistory()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
 
     ScreenFrame(strings.titleHistory, navController, isRussian) {
         if (history.isEmpty()) {
@@ -136,8 +168,11 @@ fun HistoryScreen(navController: NavController, isRussian: Boolean) {
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(history) { item ->
-                    val label = if (isRussian) labelsRu.getOrElse(item.classId) { "Класс ${item.classId}" }
-                    else labelsEn.getOrElse(item.classId) { "Class ${item.classId}" }
+                    val label = if (isRussian)
+                        labelsRu.getOrElse(item.classId) { "Класс ${item.classId}" }
+                    else
+                        labelsEn.getOrElse(item.classId) { "Class ${item.classId}" }
+
                     val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
                     val timeString = timeFormat.format(Date(item.timestamp))
 
@@ -147,11 +182,27 @@ fun HistoryScreen(navController: NavController, isRussian: Boolean) {
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
                             Spacer(Modifier.height(8.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${strings.confidence} ${(item.score * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
-                                Text("${strings.time} $timeString", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "${strings.confidence} ${(item.score * 100).toInt()}%",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.LightGray
+                                )
+                                Text(
+                                    "${strings.time} $timeString",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.LightGray
+                                )
                             }
                         }
                     }
@@ -162,26 +213,57 @@ fun HistoryScreen(navController: NavController, isRussian: Boolean) {
 }
 
 @Composable
-fun SettingsScreen(navController: NavController, isRussian: Boolean, onLanguageChange: (Boolean) -> Unit) {
+fun SettingsScreen(
+    navController: NavController,
+    isRussian: Boolean,
+    confThreshold: Float,
+    onLanguageChange: (Boolean) -> Unit,
+    onThresholdChange: (Float) -> Unit
+) {
     val strings = if (isRussian) StringsRu else StringsEn
-    var threshold by remember { mutableStateOf(0.5f) }
 
     ScreenFrame(strings.titleSettings, navController, isRussian) {
-        Text("${strings.thresholdLabel} ${(threshold * 100).toInt()}%", color = Color.White)
-        Slider(value = threshold, onValueChange = { threshold = it }, colors = SliderDefaults.colors(thumbColor = DromRed, activeTrackColor = DromRed))
+        Text(
+            "${strings.thresholdLabel} ${(confThreshold * 100).toInt()}%",
+            color = Color.White
+        )
+        Slider(
+            value = confThreshold,
+            onValueChange = { onThresholdChange(it) },
+            valueRange = 0.1f..0.9f,
+            colors = SliderDefaults.colors(
+                thumbColor = DromRed,
+                activeTrackColor = DromRed
+            )
+        )
+        Text(
+            text = if (isRussian)
+                "Ниже порог — больше находок, но возможны ложные рамки. Выше — строже."
+            else
+                "Lower threshold — more detections, but more false positives. Higher — stricter.",
+            color = Color.LightGray,
+            style = MaterialTheme.typography.bodySmall
+        )
 
         Spacer(Modifier.height(32.dp))
         HorizontalDivider(color = Color.DarkGray)
         Spacer(Modifier.height(16.dp))
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(strings.languageLabel, style = MaterialTheme.typography.bodyLarge, color = Color.White)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("RU", color = Color.White)
                 Switch(
                     checked = !isRussian,
                     onCheckedChange = { onLanguageChange(!it) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = DromRed, checkedTrackColor = DromRed.copy(alpha = 0.5f))
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = DromRed,
+                        checkedTrackColor = DromRed.copy(alpha = 0.5f)
+                    )
                 )
                 Text("EN", color = Color.White)
             }
