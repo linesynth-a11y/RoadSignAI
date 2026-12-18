@@ -12,4 +12,7 @@ interface DetectionDao {
 
     @Query("SELECT * FROM detection_history ORDER BY timestamp DESC")
     fun getAllHistory(): Flow<List<DetectionEntity>>
+
+    @Query("DELETE FROM detection_history")
+    suspend fun clearHistory()
 }

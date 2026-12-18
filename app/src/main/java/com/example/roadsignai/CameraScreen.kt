@@ -36,6 +36,14 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.navigation.NavController
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
+import androidx.compose.animation.core.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.sp
 
 @Composable
 fun CameraScreen(
@@ -53,12 +61,29 @@ fun CameraScreen(
     val speaker = remember { SignSpeaker(context) }
     val detector = remember { TrafficSignDetector(context) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
+    val infinite = rememberInfiniteTransition(label = "pulse")
+    val pulseAlpha by infinite.animateFloat(
+        initialValue = 0.75f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(800, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ), label = "pulseAlpha"
+    )
+
+    DisposableEffect(Unit) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
 
     var detections by remember { mutableStateOf<List<Detection>>(emptyList()) }
     var frameW by remember { mutableIntStateOf(1) }
     var frameH by remember { mutableIntStateOf(1) }
     var fps by remember { mutableIntStateOf(0) }
     var voiceOn by remember { mutableStateOf(true) }
+
 
     LaunchedEffect(isRussian) {
         speaker.setLanguage(isRussian)
@@ -72,10 +97,9 @@ fun CameraScreen(
                 dictionary.getOrElse(d.classId) { d.label }
             },
             onStableDetection = { d ->
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 scope.launch {
-                    db.detectionDao().insert(
-                        DetectionEntity(classId = d.classId, score = d.score)
-                    )
+                    db.detectionDao().insert(DetectionEntity(classId = d.classId, score = d.score))
                 }
             }
         )
@@ -211,23 +235,23 @@ fun CameraScreen(
                 detections.forEach { d ->
                     val left = offX + d.box.left * scale
                     val top = offY + d.box.top * scale
-
                     val displayLabel = if (isRussian)
                         detector.labelsRu.getOrElse(d.classId) { d.label }
                     else
                         detector.labelsEn.getOrElse(d.classId) { d.label }
 
+                    val rawLabel = detector.labelsEn.getOrElse(d.classId) { d.label }
+                    val boxColor = colorOfLabel(rawLabel)
+
                     drawRect(
-                        color = DromRed,
+                        color = boxColor,
                         topLeft = Offset(left, top),
                         size = Size(d.box.width() * scale, d.box.height() * scale),
                         style = Stroke(width = 5f)
                     )
                     drawContext.canvas.nativeCanvas.drawText(
                         "$displayLabel ${(d.score * 100).toInt()}%",
-                        left,
-                        maxOf(top - 10f, 45f),
-                        textPaint
+                        left, maxOf(top - 10f, 45f), textPaint
                     )
                 }
 
@@ -265,6 +289,31 @@ fun CameraScreen(
                 Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) {
                     Text("Разрешить")
                 }
+            }
+        }
+        // Ищем знак ограничения скорости среди детекций
+        val speedLimit = detections
+            .map { detector.labelsEn.getOrElse(it.classId) { "" } }
+            .mapNotNull { speedLimitOf(it) }
+            .maxOrNull()
+
+        if (speedLimit != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 90.dp)
+                    .size(110.dp)
+                    .alpha(pulseAlpha)
+                    .background(Color.White, CircleShape)
+                    .border(10.dp, DromRed, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = speedLimit.toString(),
+                    color = Color.Black,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 42.sp
+                )
             }
         }
 
