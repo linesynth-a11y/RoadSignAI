@@ -135,7 +135,12 @@ fun OnlineChatScreen(navController: NavController, isRussian: Boolean) {
 
                     withContext(Dispatchers.IO) { gptClient.ask(systemPrompt, q) }
                 } else {
-                    withContext(Dispatchers.Default) { localAnswer(q) }
+                    throw IllegalStateException(
+                        if (isRussian)
+                            "GigaChat не настроен. Добавьте GIGACHAT_AUTH_KEY в local.properties."
+                        else
+                            "GigaChat is not configured. Add GIGACHAT_AUTH_KEY to local.properties."
+                    )
                 }
 
                 messages.add(OnlineChatMessage.Bot(answer))
@@ -169,8 +174,8 @@ fun OnlineChatScreen(navController: NavController, isRussian: Boolean) {
                     Box(Modifier.fillMaxWidth().padding(top = 60.dp, start = 16.dp, end = 16.dp), contentAlignment = Alignment.Center) {
                         Text(
                             text = if (gptClient.isConfigured) strings.hintOnlineChat
-                            else if (isRussian) "Онлайн-ИИ не подключён (нет API-ключа), но я работаю в офлайн-режиме."
-                            else "Online AI is not configured, but I work offline.",
+                            else if (isRussian) "GigaChat не настроен. Добавьте ключ API в local.properties."
+                            else "GigaChat is not configured. Add the API key to local.properties.",
                             color = Color.LightGray,
                             style = MaterialTheme.typography.bodyLarge
                         )

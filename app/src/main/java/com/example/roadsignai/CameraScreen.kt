@@ -83,6 +83,8 @@ fun CameraScreen(
     var frameH by remember { mutableIntStateOf(1) }
     var fps by remember { mutableIntStateOf(0) }
     var voiceOn by remember { mutableStateOf(true) }
+    var pendingFeedback by remember { mutableStateOf<Detection?>(null) }
+    var lastFeedbackTime by remember { mutableLongStateOf(0L) }
 
 
     LaunchedEffect(isRussian) {
@@ -203,6 +205,15 @@ fun CameraScreen(
                                     frameH = h
                                     fps = currentFps
                                     announcer.onDetections(result)
+                                    val uncertain = result.firstOrNull { it.score < 0.60f }
+                                    val feedbackNow = System.currentTimeMillis()
+                                    if (uncertain != null &&
+                                        pendingFeedback == null &&
+                                        feedbackNow - lastFeedbackTime > 15_000L
+                                    ) {
+                                        pendingFeedback = uncertain
+                                        lastFeedbackTime = feedbackNow
+                                    }
                                 }
                             } catch (e: Exception) {
                                 Log.e("SignDetector", "Ошибка анализа кадра", e)
@@ -322,7 +333,7 @@ fun CameraScreen(
             color = Color.White,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(top = 40.dp, start = 16.dp)
+                .padding(top = 56.dp, start = 16.dp)
                 .background(Color(0x99000000))
                 .padding(horizontal = 8.dp, vertical = 4.dp)
         )
@@ -330,7 +341,7 @@ fun CameraScreen(
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 40.dp, end = 16.dp)
+                .padding(top = 56.dp, end = 16.dp)
                 .background(Color(0x99000000), shape = RoundedCornerShape(8.dp))
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -359,15 +370,11 @@ fun CameraScreen(
                 .fillMaxWidth()
         ) {
             OutlinedButton(
-                onClick = {
-                    speaker.speak(
-                        if (isRussian) "Ограничение скорости 50" else "Speed limit 50"
-                    )
-                },
+                onClick = { navController.navigate("photo") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp)
             ) {
-                Text(strings.btnTestVoice, color = Color.White)
+                Text(if (isRussian) "Загрузить фото" else "Upload photo", color = Color.White)
             }
 
             Spacer(Modifier.height(8.dp))
@@ -381,5 +388,53 @@ fun CameraScreen(
                 Text(strings.btnStop, fontWeight = FontWeight.Bold)
             }
         }
+    }
+
+    pendingFeedback?.let { detection ->
+        val label = if (isRussian)
+            detector.labelsRu.getOrElse(detection.classId) { detection.label }
+        else
+            detector.labelsEn.getOrElse(detection.classId) { detection.label }
+
+        AlertDialog(
+            onDismissRequest = { pendingFeedback = null },
+            title = { Text(if (isRussian) "Проверьте результат" else "Check the result") },
+            text = {
+                Text(
+                    if (isRussian)
+                        "Модель распознала «$label» с уверенностью ${(detection.score * 100).toInt()}%. Результат верный?"
+                    else
+                        "The model recognized \"$label\" with ${(detection.score * 100).toInt()}% confidence. Is this result correct?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        db.feedbackDao().insert(
+                            DetectionFeedbackEntity(
+                                classId = detection.classId,
+                                score = detection.score,
+                                isCorrect = true
+                            )
+                        )
+                    }
+                    pendingFeedback = null
+                }) { Text(if (isRussian) "Да" else "Yes", color = DromRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        db.feedbackDao().insert(
+                            DetectionFeedbackEntity(
+                                classId = detection.classId,
+                                score = detection.score,
+                                isCorrect = false
+                            )
+                        )
+                    }
+                    pendingFeedback = null
+                }) { Text(if (isRussian) "Нет" else "No") }
+            }
+        )
     }
 }

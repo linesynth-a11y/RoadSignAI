@@ -16,3 +16,9 @@ interface DetectionDao {
     @Query("DELETE FROM detection_history")
     suspend fun clearHistory()
 }
+
+@Dao
+interface DetectionFeedbackDao {
+    @Insert
+    suspend fun insert(feedback: DetectionFeedbackEntity)
+}

@@ -6,7 +6,10 @@ plugins {
 }
 
 val properties = Properties()
-properties.load(project.rootProject.file("local.properties").inputStream())
+val localPropertiesFile = project.rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    properties.load(localPropertiesFile.inputStream())
+}
 
 android {
     namespace = "com.example.roadsignai"
@@ -19,13 +22,13 @@ android {
         minSdk = 29
         targetSdk = 37
         versionCode = 1
-        versionName = "1.0.0"
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField(
             "String",
             "GIGACHAT_AUTH_KEY",
-            "\"${properties.getProperty("GIGACHAT_AUTH_KEY")}\""
+            "\"${properties.getProperty("GIGACHAT_AUTH_KEY", "")}\""
         )
     }
     buildFeatures {
