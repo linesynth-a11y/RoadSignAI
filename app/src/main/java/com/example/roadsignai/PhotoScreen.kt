@@ -2,6 +2,7 @@ package com.example.roadsignai
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.net.Uri
@@ -62,9 +63,8 @@ fun PhotoScreen(
     var isLoading by remember { mutableStateOf(false) }
     var pendingFeedback by remember { mutableStateOf<Detection?>(null) }
     var pendingFeedbackBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var showCorrectionDialog by remember { mutableStateOf(false) }
+    var selectingCorrection by remember { mutableStateOf(false) }
     var correctedClassId by remember { mutableIntStateOf(0) }
-    var correctionMenuOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(isRussian) {
         speaker.setLanguage(isRussian)
@@ -108,45 +108,39 @@ fun PhotoScreen(
         if (uri != null) {
             scope.launch {
                 isLoading = true
-                val bitmap = loadBitmapFromUri(context, uri)
-                if (bitmap != null) {
+                try {
+                    val bitmap = withContext(Dispatchers.IO) { loadBitmapFromUri(context, uri) }
                     val detections = withContext(Dispatchers.Default) {
                         detector.detect(bitmap, confThreshold)
                     }
 
-                    val unique = detections
-                        .sortedByDescending { it.score }
-                        .distinctBy { it.classId }
-
+                    val unique = detections.sortedByDescending { it.score }.distinctBy { it.classId }
+                    messages.clear()
                     messages.add(ChatMessage.UserImage(bitmap, unique))
-
                     unique.forEach { d ->
-                        db.detectionDao().insert(
-                            DetectionEntity(classId = d.classId, score = d.score)
-                        )
+                        db.detectionDao().insert(DetectionEntity(classId = d.classId, score = d.score))
                     }
 
                     val reply = buildBotReply(unique, detector, isRussian)
                     messages.add(ChatMessage.BotText(reply))
-
                     speaker.speak(reply.replace("\n", ". "))
 
-                    val uncertain = unique.firstOrNull { it.score < 0.60f }
-                    if (uncertain != null) {
-                        pendingFeedback = uncertain
-                        pendingFeedbackBitmap = bitmap
-                    }
-                } else {
+                    pendingFeedback = unique.firstOrNull { it.score < 0.60f }
+                    pendingFeedbackBitmap = if (pendingFeedback != null) bitmap else null
+                    correctedClassId = pendingFeedback?.classId ?: 0
+                } catch (e: Exception) {
+                    android.util.Log.e("PhotoScreen", "Failed to load or analyze selected photo", e)
                     messages.add(
                         ChatMessage.BotText(
                             if (isRussian)
-                                "Не удалось открыть изображение. Попробуйте другое фото."
+                                "Не удалось обработать фото. Выберите другое изображение."
                             else
-                                "Could not open the image. Please try another photo."
+                                "Could not process the photo. Please choose another image."
                         )
                     )
+                } finally {
+                    isLoading = false
                 }
-                isLoading = false
             }
         }
 
@@ -181,6 +175,66 @@ fun PhotoScreen(
         }
 
         HorizontalDivider(color = Color.DarkGray.copy(alpha = 0.5f))
+
+        pendingFeedback?.let { detection ->
+            val label = if (isRussian)
+                detector.labelsRu.getOrElse(detection.classId) { detection.label }
+            else
+                detector.labelsEn.getOrElse(detection.classId) { detection.label }
+            DetectionFeedbackPrompt(
+                isRussian = isRussian,
+                detectedLabel = label,
+                confidence = (detection.score * 100).toInt(),
+                labels = if (isRussian) detector.labelsRu else detector.labelsEn,
+                selectedClassId = correctedClassId,
+                choosingCorrection = selectingCorrection,
+                onSelectedClassChange = { correctedClassId = it },
+                onCorrect = {
+                    scope.launch {
+                        val imagePath = pendingFeedbackBitmap?.let {
+                            TrainingDataCollector.saveCrop(context, it, detection.box)
+                        }.orEmpty()
+                        db.feedbackDao().insert(
+                            DetectionFeedbackEntity(
+                                classId = detection.classId,
+                                score = detection.score,
+                                isCorrect = true,
+                                correctedClassId = detection.classId,
+                                imagePath = imagePath
+                            )
+                        )
+                    }
+                    pendingFeedback = null
+                    pendingFeedbackBitmap = null
+                    selectingCorrection = false
+                },
+                onIncorrect = { selectingCorrection = true },
+                onSaveCorrection = {
+                    scope.launch {
+                        val imagePath = pendingFeedbackBitmap?.let {
+                            TrainingDataCollector.saveCrop(context, it, detection.box)
+                        }.orEmpty()
+                        db.feedbackDao().insert(
+                            DetectionFeedbackEntity(
+                                classId = detection.classId,
+                                score = detection.score,
+                                isCorrect = false,
+                                correctedClassId = correctedClassId,
+                                imagePath = imagePath
+                            )
+                        )
+                    }
+                    pendingFeedback = null
+                    pendingFeedbackBitmap = null
+                    selectingCorrection = false
+                },
+                onDismiss = {
+                    pendingFeedback = null
+                    pendingFeedbackBitmap = null
+                    selectingCorrection = false
+                }
+            )
+        }
 
         // Лента сообщений
         LazyColumn(
@@ -292,137 +346,6 @@ fun PhotoScreen(
         }
     }
 
-    PhotoFeedbackDialogs(
-        isRussian = isRussian,
-        detector = detector,
-        pendingFeedback = pendingFeedback,
-        pendingBitmap = pendingFeedbackBitmap,
-        showCorrection = showCorrectionDialog,
-        correctedClassId = correctedClassId,
-        onCorrectedClassChange = { correctedClassId = it },
-        onDismissFeedback = { pendingFeedback = null },
-        onNo = {
-            correctedClassId = pendingFeedback?.classId ?: 0
-            showCorrectionDialog = true
-        },
-        onSaveYes = {
-            scope.launch {
-                val imagePath = pendingFeedback?.let { d ->
-                    pendingFeedbackBitmap?.let { TrainingDataCollector.saveCrop(context, it, d.box) }.orEmpty()
-                }.orEmpty()
-                db.feedbackDao().insert(
-                    DetectionFeedbackEntity(
-                        classId = pendingFeedback?.classId ?: 0,
-                        score = pendingFeedback?.score ?: 0f,
-                        isCorrect = true,
-                        correctedClassId = pendingFeedback?.classId ?: 0,
-                        imagePath = imagePath
-                    )
-                )
-            }
-            pendingFeedback = null
-            pendingFeedbackBitmap = null
-        },
-        onSaveCorrection = { corrected ->
-            val predicted = pendingFeedback
-            scope.launch {
-                val imagePath = if (predicted != null) {
-                    pendingFeedbackBitmap?.let {
-                        TrainingDataCollector.saveCrop(context, it, predicted.box)
-                    }.orEmpty()
-                } else ""
-                db.feedbackDao().insert(
-                    DetectionFeedbackEntity(
-                        classId = predicted?.classId ?: corrected,
-                        score = predicted?.score ?: 0f,
-                        isCorrect = false,
-                        correctedClassId = corrected,
-                        imagePath = imagePath
-                    )
-                )
-            }
-            showCorrectionDialog = false
-            pendingFeedback = null
-            pendingFeedbackBitmap = null
-        },
-        onDismissCorrection = {
-            showCorrectionDialog = false
-            pendingFeedback = null
-            pendingFeedbackBitmap = null
-        }
-    )
-}
-
-@Composable
-private fun PhotoFeedbackDialogs(
-    isRussian: Boolean,
-    detector: TrafficSignDetector,
-    pendingFeedback: Detection?,
-    pendingBitmap: Bitmap?,
-    showCorrection: Boolean,
-    correctedClassId: Int,
-    onCorrectedClassChange: (Int) -> Unit,
-    onDismissFeedback: () -> Unit,
-    onNo: () -> Unit,
-    onSaveYes: (String) -> Unit,
-    onSaveCorrection: (Int) -> Unit,
-    onDismissCorrection: () -> Unit
-) {
-    if (pendingFeedback != null) {
-        val detection = pendingFeedback
-        val label = if (isRussian)
-            detector.labelsRu.getOrElse(detection.classId) { detection.label }
-        else
-            detector.labelsEn.getOrElse(detection.classId) { detection.label }
-
-        AlertDialog(
-            onDismissRequest = onDismissFeedback,
-            title = { Text(if (isRussian) "Проверьте результат" else "Check the result") },
-            text = { Text(if (isRussian)
-                "Модель распознала «$label» с уверенностью ${(detection.score * 100).toInt()}%. Результат верный?"
-            else
-                "The model recognized \"$label\" with ${(detection.score * 100).toInt()}% confidence. Is this result correct?"
-            ) },
-            confirmButton = { TextButton(onClick = { onSaveYes(detection.classId.toString()) }) {
-                Text(if (isRussian) "Да" else "Yes", color = DromRed)
-            } },
-            dismissButton = { TextButton(onClick = onNo) {
-                Text(if (isRussian) "Нет" else "No")
-            } }
-        )
-    }
-
-    if (showCorrection) {
-        val labels = if (isRussian) detector.labelsRu else detector.labelsEn
-        var menuOpen by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = onDismissCorrection,
-            title = { Text(if (isRussian) "Укажите правильный знак" else "Select the correct sign") },
-            text = {
-                Box {
-                    TextButton(onClick = { menuOpen = true }) {
-                        Text(labels.getOrElse(correctedClassId) {
-                            if (isRussian) "Выбрать знак" else "Select sign"
-                        }, color = DromRed)
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        labels.forEachIndexed { index, label ->
-                            DropdownMenuItem(
-                                text = { Text(label) },
-                                onClick = {
-                                    onCorrectedClassChange(index)
-                                    menuOpen = false
-                                }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { onSaveCorrection(correctedClassId) }) {
-                Text(if (isRussian) "Сохранить" else "Save", color = DromRed)
-            } }
-        )
-    }
 }
 
 @Composable
@@ -621,20 +544,39 @@ private fun buildBotReply(
     return "$header\n${lines.joinToString("\n")}$tail"
 }
 
-private fun loadBitmapFromUri(context: Context, uri: Uri): Bitmap? {
-    return try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                decoder.isMutableRequired = true
+private fun loadBitmapFromUri(context: Context, uri: Uri): Bitmap {
+    val maxDimension = 1280
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val scale = minOf(
+                1f,
+                maxDimension.toFloat() / maxOf(info.size.width, info.size.height)
+            )
+            if (scale < 1f) {
+                decoder.setTargetSize(
+                    (info.size.width * scale).toInt().coerceAtLeast(1),
+                    (info.size.height * scale).toInt().coerceAtLeast(1)
+                )
             }
-        } else {
-            @Suppress("DEPRECATION")
-            android.provider.MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
         }
-    } catch (e: Exception) {
-        e.printStackTrace()
-        null
+    }
+
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri).use { stream ->
+        requireNotNull(stream) { "Unable to open selected image" }
+        BitmapFactory.decodeStream(stream, null, bounds)
+    }
+    var sampleSize = 1
+    while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxDimension) {
+        sampleSize *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    return context.contentResolver.openInputStream(uri).use { stream ->
+        requireNotNull(stream) { "Unable to open selected image" }
+        requireNotNull(BitmapFactory.decodeStream(stream, null, options)) {
+            "Unable to decode selected image"
+        }
     }
 }

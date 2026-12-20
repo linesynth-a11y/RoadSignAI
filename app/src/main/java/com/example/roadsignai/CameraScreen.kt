@@ -86,9 +86,8 @@ fun CameraScreen(
     var pendingFeedback by remember { mutableStateOf<Detection?>(null) }
     var pendingFeedbackBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var lastFeedbackTime by remember { mutableLongStateOf(0L) }
-    var showCorrectionDialog by remember { mutableStateOf(false) }
+    var selectingCorrection by remember { mutableStateOf(false) }
     var correctedClassId by remember { mutableIntStateOf(0) }
-    var correctionMenuOpen by remember { mutableStateOf(false) }
 
 
     LaunchedEffect(isRussian) {
@@ -400,20 +399,21 @@ fun CameraScreen(
             detector.labelsRu.getOrElse(detection.classId) { detection.label }
         else
             detector.labelsEn.getOrElse(detection.classId) { detection.label }
-
-        AlertDialog(
-            onDismissRequest = { pendingFeedback = null },
-            title = { Text(if (isRussian) "Проверьте результат" else "Check the result") },
-            text = {
-                Text(
-                    if (isRussian)
-                        "Модель распознала «$label» с уверенностью ${(detection.score * 100).toInt()}%. Результат верный?"
-                    else
-                        "The model recognized \"$label\" with ${(detection.score * 100).toInt()}% confidence. Is this result correct?"
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 148.dp)
+            ) {
+            DetectionFeedbackPrompt(
+                isRussian = isRussian,
+                detectedLabel = label,
+                confidence = (detection.score * 100).toInt(),
+                labels = if (isRussian) detector.labelsRu else detector.labelsEn,
+                selectedClassId = correctedClassId,
+                choosingCorrection = selectingCorrection,
+                onSelectedClassChange = { correctedClassId = it },
+                onCorrect = {
                     scope.launch {
                         val imagePath = pendingFeedbackBitmap?.let {
                             TrainingDataCollector.saveCrop(context, it, detection.box)
@@ -430,71 +430,35 @@ fun CameraScreen(
                     }
                     pendingFeedback = null
                     pendingFeedbackBitmap = null
-                }) { Text(if (isRussian) "Да" else "Yes", color = DromRed) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    correctedClassId = detection.classId
-                    showCorrectionDialog = true
-                }) { Text(if (isRussian) "Нет" else "No") }
-            }
-        )
-    }
-
-    if (showCorrectionDialog) {
-        val labelOptions = if (isRussian) detector.labelsRu else detector.labelsEn
-        AlertDialog(
-            onDismissRequest = { showCorrectionDialog = false },
-            title = { Text(if (isRussian) "Укажите правильный знак" else "Select the correct sign") },
-            text = {
-                Box {
-                    TextButton(onClick = { correctionMenuOpen = true }) {
-                        Text(
-                            labelOptions.getOrElse(correctedClassId) {
-                                if (isRussian) "Выбрать знак" else "Select sign"
-                            },
-                            color = DromRed
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = correctionMenuOpen,
-                        onDismissRequest = { correctionMenuOpen = false }
-                    ) {
-                        labelOptions.forEachIndexed { index, label ->
-                            DropdownMenuItem(
-                                text = { Text(label) },
-                                onClick = {
-                                    correctedClassId = index
-                                    correctionMenuOpen = false
-                                }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val predicted = pendingFeedback
-                    val frame = pendingFeedbackBitmap
+                    selectingCorrection = false
+                },
+                onIncorrect = { selectingCorrection = true },
+                onSaveCorrection = {
                     scope.launch {
-                        val imagePath = if (predicted != null && frame != null)
-                            TrainingDataCollector.saveCrop(context, frame, predicted.box)
-                        else ""
+                        val imagePath = pendingFeedbackBitmap?.let {
+                            TrainingDataCollector.saveCrop(context, it, detection.box)
+                        }.orEmpty()
                         db.feedbackDao().insert(
                             DetectionFeedbackEntity(
-                                classId = predicted?.classId ?: correctedClassId,
-                                score = predicted?.score ?: 0f,
+                                classId = detection.classId,
+                                score = detection.score,
                                 isCorrect = false,
                                 correctedClassId = correctedClassId,
                                 imagePath = imagePath
                             )
                         )
                     }
-                    pendingFeedbackBitmap = null
+                    selectingCorrection = false
                     pendingFeedback = null
-                    showCorrectionDialog = false
-                }) { Text(if (isRussian) "Сохранить" else "Save", color = DromRed) }
+                    pendingFeedbackBitmap = null
+                },
+                onDismiss = {
+                    pendingFeedback = null
+                    pendingFeedbackBitmap = null
+                    selectingCorrection = false
+                }
+            )
             }
-        )
+        }
     }
 }

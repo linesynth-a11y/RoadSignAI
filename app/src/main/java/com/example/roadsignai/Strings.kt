@@ -3,7 +3,6 @@ package com.example.roadsignai
 data class AppStrings(
     val appName: String,
     val btnStart: String,
-    val btnPhoto: String,
     val btnHistory: String,
     val btnSettings: String,
     val btnBack: String,
@@ -24,7 +23,6 @@ data class AppStrings(
 val StringsRu = AppStrings(
     appName = "RoadSign AI",
     btnStart = "Начать распознавание",
-    btnPhoto = "Фото",
     btnHistory = "История",
     btnSettings = "Настройки",
     btnBack = "← Назад",
@@ -45,7 +43,6 @@ val StringsRu = AppStrings(
 val StringsEn = AppStrings(
     appName = "RoadSign AI",
     btnStart = "Start Recognition",
-    btnPhoto = "Photo",
     btnHistory = "History",
     btnSettings = "Settings",
     btnBack = "← Back",
