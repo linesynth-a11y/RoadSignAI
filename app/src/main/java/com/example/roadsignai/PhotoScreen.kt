@@ -60,6 +60,11 @@ fun PhotoScreen(
 
     val messages = remember { mutableStateListOf<ChatMessage>() }
     var isLoading by remember { mutableStateOf(false) }
+    var pendingFeedback by remember { mutableStateOf<Detection?>(null) }
+    var pendingFeedbackBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var showCorrectionDialog by remember { mutableStateOf(false) }
+    var correctedClassId by remember { mutableIntStateOf(0) }
+    var correctionMenuOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(isRussian) {
         speaker.setLanguage(isRussian)
@@ -125,6 +130,12 @@ fun PhotoScreen(
                     messages.add(ChatMessage.BotText(reply))
 
                     speaker.speak(reply.replace("\n", ". "))
+
+                    val uncertain = unique.firstOrNull { it.score < 0.60f }
+                    if (uncertain != null) {
+                        pendingFeedback = uncertain
+                        pendingFeedbackBitmap = bitmap
+                    }
                 } else {
                     messages.add(
                         ChatMessage.BotText(
@@ -138,6 +149,7 @@ fun PhotoScreen(
                 isLoading = false
             }
         }
+
     }
 
     Column(
@@ -160,7 +172,7 @@ fun PhotoScreen(
                 )
             }
             Text(
-                text = if (isRussian) "Чат-бот" else "Chat-bot",
+                text = if (isRussian) "Распознавание фото" else "Photo recognition",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
@@ -190,14 +202,15 @@ fun PhotoScreen(
                     ) {
                         Text(
                             text = if (isRussian)
-                                "Отправьте фото дорожного знака или их комбинации, и чат-бот расскажет, что распознано."
+                                "Отправьте фото дорожного знака или их комбинации для распознавания."
                             else
-                                "Send a photo of a road sign or their combination, and the chat-bot will tell you what it recognized.",
+                                "Send a photo of a road sign or a sign combination.",
                             color = Color.LightGray,
                             style = MaterialTheme.typography.bodyLarge
                         )
                     }
                 }
+
             }
 
             items(messages) { msg ->
@@ -236,7 +249,7 @@ fun PhotoScreen(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = if (isRussian) "Чат-бот анализирует фото..." else "Chat-bot is analyzing...",
+                                    text = if (isRussian) "Анализ фото..." else "Analyzing photo...",
                                     color = Color.White
                                 )
                             }
@@ -270,13 +283,145 @@ fun PhotoScreen(
                     )
                 ) {
                     Text(
-                        text = if (isRussian) "📷 Отправить фото боту" else "📷 Send photo to bot",
+                        text = if (isRussian) "📷 Загрузить фото" else "📷 Upload photo",
                         fontSize = MaterialTheme.typography.titleMedium.fontSize,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
         }
+    }
+
+    PhotoFeedbackDialogs(
+        isRussian = isRussian,
+        detector = detector,
+        pendingFeedback = pendingFeedback,
+        pendingBitmap = pendingFeedbackBitmap,
+        showCorrection = showCorrectionDialog,
+        correctedClassId = correctedClassId,
+        onCorrectedClassChange = { correctedClassId = it },
+        onDismissFeedback = { pendingFeedback = null },
+        onNo = {
+            correctedClassId = pendingFeedback?.classId ?: 0
+            showCorrectionDialog = true
+        },
+        onSaveYes = {
+            scope.launch {
+                val imagePath = pendingFeedback?.let { d ->
+                    pendingFeedbackBitmap?.let { TrainingDataCollector.saveCrop(context, it, d.box) }.orEmpty()
+                }.orEmpty()
+                db.feedbackDao().insert(
+                    DetectionFeedbackEntity(
+                        classId = pendingFeedback?.classId ?: 0,
+                        score = pendingFeedback?.score ?: 0f,
+                        isCorrect = true,
+                        correctedClassId = pendingFeedback?.classId ?: 0,
+                        imagePath = imagePath
+                    )
+                )
+            }
+            pendingFeedback = null
+            pendingFeedbackBitmap = null
+        },
+        onSaveCorrection = { corrected ->
+            val predicted = pendingFeedback
+            scope.launch {
+                val imagePath = if (predicted != null) {
+                    pendingFeedbackBitmap?.let {
+                        TrainingDataCollector.saveCrop(context, it, predicted.box)
+                    }.orEmpty()
+                } else ""
+                db.feedbackDao().insert(
+                    DetectionFeedbackEntity(
+                        classId = predicted?.classId ?: corrected,
+                        score = predicted?.score ?: 0f,
+                        isCorrect = false,
+                        correctedClassId = corrected,
+                        imagePath = imagePath
+                    )
+                )
+            }
+            showCorrectionDialog = false
+            pendingFeedback = null
+            pendingFeedbackBitmap = null
+        },
+        onDismissCorrection = {
+            showCorrectionDialog = false
+            pendingFeedback = null
+            pendingFeedbackBitmap = null
+        }
+    )
+}
+
+@Composable
+private fun PhotoFeedbackDialogs(
+    isRussian: Boolean,
+    detector: TrafficSignDetector,
+    pendingFeedback: Detection?,
+    pendingBitmap: Bitmap?,
+    showCorrection: Boolean,
+    correctedClassId: Int,
+    onCorrectedClassChange: (Int) -> Unit,
+    onDismissFeedback: () -> Unit,
+    onNo: () -> Unit,
+    onSaveYes: (String) -> Unit,
+    onSaveCorrection: (Int) -> Unit,
+    onDismissCorrection: () -> Unit
+) {
+    if (pendingFeedback != null) {
+        val detection = pendingFeedback
+        val label = if (isRussian)
+            detector.labelsRu.getOrElse(detection.classId) { detection.label }
+        else
+            detector.labelsEn.getOrElse(detection.classId) { detection.label }
+
+        AlertDialog(
+            onDismissRequest = onDismissFeedback,
+            title = { Text(if (isRussian) "Проверьте результат" else "Check the result") },
+            text = { Text(if (isRussian)
+                "Модель распознала «$label» с уверенностью ${(detection.score * 100).toInt()}%. Результат верный?"
+            else
+                "The model recognized \"$label\" with ${(detection.score * 100).toInt()}% confidence. Is this result correct?"
+            ) },
+            confirmButton = { TextButton(onClick = { onSaveYes(detection.classId.toString()) }) {
+                Text(if (isRussian) "Да" else "Yes", color = DromRed)
+            } },
+            dismissButton = { TextButton(onClick = onNo) {
+                Text(if (isRussian) "Нет" else "No")
+            } }
+        )
+    }
+
+    if (showCorrection) {
+        val labels = if (isRussian) detector.labelsRu else detector.labelsEn
+        var menuOpen by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = onDismissCorrection,
+            title = { Text(if (isRussian) "Укажите правильный знак" else "Select the correct sign") },
+            text = {
+                Box {
+                    TextButton(onClick = { menuOpen = true }) {
+                        Text(labels.getOrElse(correctedClassId) {
+                            if (isRussian) "Выбрать знак" else "Select sign"
+                        }, color = DromRed)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        labels.forEachIndexed { index, label ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    onCorrectedClassChange(index)
+                                    menuOpen = false
+                                }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { onSaveCorrection(correctedClassId) }) {
+                Text(if (isRussian) "Сохранить" else "Save", color = DromRed)
+            } }
+        )
     }
 }
 

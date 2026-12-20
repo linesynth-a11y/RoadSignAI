@@ -9,6 +9,7 @@ class SignAnnouncer(
 ) {
     private val seenCount = HashMap<Int, Int>()
     private val lastSpoken = HashMap<Int, Long>()
+    private val lastCombinationSpoken = HashMap<String, Long>()
     var enabled = true
 
     fun onDetections(list: List<Detection>) {
@@ -32,7 +33,30 @@ class SignAnnouncer(
         if (toSpeak != null) {
             lastSpoken[toSpeak.classId] = now
             if (enabled) {
-                speaker.speak(displayName(toSpeak))
+                val combinations = groupDetections(best.values.toList())
+                    .filter { it.isCombination }
+                    .filter { combo -> combo.detections.all { d ->
+                        (seenCount[d.classId] ?: 0) >= stableFrames
+                    } }
+
+                val combination = combinations.firstOrNull()
+                if (combination != null) {
+                    val key = combination.detections
+                        .sortedBy { it.classId }
+                        .joinToString("|") { it.classId.toString() }
+                    val lastCombo = lastCombinationSpoken[key] ?: 0L
+                    if (now - lastCombo > cooldownMs) {
+                        val names = combination.detections.joinToString(" и ") {
+                            displayName(it)
+                        }
+                        speaker.speak(
+                            if (names.isNotBlank()) "Комбинация знаков: $names" else displayName(toSpeak)
+                        )
+                        lastCombinationSpoken[key] = now
+                    }
+                } else {
+                    speaker.speak(displayName(toSpeak))
+                }
             }
             onStableDetection(toSpeak)
         }

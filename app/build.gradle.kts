@@ -1,16 +1,8 @@
-import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     id("com.google.devtools.ksp")
 }
-
-val properties = Properties()
-val localPropertiesFile = project.rootProject.file("local.properties")
-if (localPropertiesFile.exists()) {
-    properties.load(localPropertiesFile.inputStream())
-}
-
 android {
     namespace = "com.example.roadsignai"
     compileSdk {
@@ -22,17 +14,9 @@ android {
         minSdk = 29
         targetSdk = 37
         versionCode = 1
-        versionName = "1.0.1"
+        versionName = "1.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField(
-            "String",
-            "GIGACHAT_AUTH_KEY",
-            "\"${properties.getProperty("GIGACHAT_AUTH_KEY", "")}\""
-        )
-    }
-    buildFeatures {
-        buildConfig = true
     }
 
     buildTypes {
@@ -89,5 +73,4 @@ dependencies {
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

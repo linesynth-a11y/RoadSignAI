@@ -21,4 +21,7 @@ interface DetectionDao {
 interface DetectionFeedbackDao {
     @Insert
     suspend fun insert(feedback: DetectionFeedbackEntity)
+
+    @Query("SELECT * FROM detection_feedback ORDER BY timestamp DESC")
+    fun getAllFeedback(): Flow<List<DetectionFeedbackEntity>>
 }

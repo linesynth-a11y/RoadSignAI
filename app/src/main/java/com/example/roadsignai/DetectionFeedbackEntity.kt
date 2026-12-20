@@ -9,5 +9,7 @@ data class DetectionFeedbackEntity(
     val classId: Int,
     val score: Float,
     val isCorrect: Boolean,
+    val correctedClassId: Int = classId,
+    val imagePath: String = "",
     val timestamp: Long = System.currentTimeMillis()
 )

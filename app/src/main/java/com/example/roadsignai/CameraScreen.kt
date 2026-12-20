@@ -84,7 +84,11 @@ fun CameraScreen(
     var fps by remember { mutableIntStateOf(0) }
     var voiceOn by remember { mutableStateOf(true) }
     var pendingFeedback by remember { mutableStateOf<Detection?>(null) }
+    var pendingFeedbackBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var lastFeedbackTime by remember { mutableLongStateOf(0L) }
+    var showCorrectionDialog by remember { mutableStateOf(false) }
+    var correctedClassId by remember { mutableIntStateOf(0) }
+    var correctionMenuOpen by remember { mutableStateOf(false) }
 
 
     LaunchedEffect(isRussian) {
@@ -212,6 +216,7 @@ fun CameraScreen(
                                         feedbackNow - lastFeedbackTime > 15_000L
                                     ) {
                                         pendingFeedback = uncertain
+                                        pendingFeedbackBitmap = bmp
                                         lastFeedbackTime = feedbackNow
                                     }
                                 }
@@ -410,30 +415,85 @@ fun CameraScreen(
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch {
+                        val imagePath = pendingFeedbackBitmap?.let {
+                            TrainingDataCollector.saveCrop(context, it, detection.box)
+                        }.orEmpty()
                         db.feedbackDao().insert(
                             DetectionFeedbackEntity(
                                 classId = detection.classId,
                                 score = detection.score,
-                                isCorrect = true
+                                isCorrect = true,
+                                correctedClassId = detection.classId,
+                                imagePath = imagePath
                             )
                         )
                     }
                     pendingFeedback = null
+                    pendingFeedbackBitmap = null
                 }) { Text(if (isRussian) "Да" else "Yes", color = DromRed) }
             },
             dismissButton = {
                 TextButton(onClick = {
+                    correctedClassId = detection.classId
+                    showCorrectionDialog = true
+                }) { Text(if (isRussian) "Нет" else "No") }
+            }
+        )
+    }
+
+    if (showCorrectionDialog) {
+        val labelOptions = if (isRussian) detector.labelsRu else detector.labelsEn
+        AlertDialog(
+            onDismissRequest = { showCorrectionDialog = false },
+            title = { Text(if (isRussian) "Укажите правильный знак" else "Select the correct sign") },
+            text = {
+                Box {
+                    TextButton(onClick = { correctionMenuOpen = true }) {
+                        Text(
+                            labelOptions.getOrElse(correctedClassId) {
+                                if (isRussian) "Выбрать знак" else "Select sign"
+                            },
+                            color = DromRed
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = correctionMenuOpen,
+                        onDismissRequest = { correctionMenuOpen = false }
+                    ) {
+                        labelOptions.forEachIndexed { index, label ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    correctedClassId = index
+                                    correctionMenuOpen = false
+                                }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val predicted = pendingFeedback
+                    val frame = pendingFeedbackBitmap
                     scope.launch {
+                        val imagePath = if (predicted != null && frame != null)
+                            TrainingDataCollector.saveCrop(context, frame, predicted.box)
+                        else ""
                         db.feedbackDao().insert(
                             DetectionFeedbackEntity(
-                                classId = detection.classId,
-                                score = detection.score,
-                                isCorrect = false
+                                classId = predicted?.classId ?: correctedClassId,
+                                score = predicted?.score ?: 0f,
+                                isCorrect = false,
+                                correctedClassId = correctedClassId,
+                                imagePath = imagePath
                             )
                         )
                     }
+                    pendingFeedbackBitmap = null
                     pendingFeedback = null
-                }) { Text(if (isRussian) "Нет" else "No") }
+                    showCorrectionDialog = false
+                }) { Text(if (isRussian) "Сохранить" else "Save", color = DromRed) }
             }
         )
     }

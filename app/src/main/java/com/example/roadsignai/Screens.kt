@@ -73,12 +73,11 @@ fun MainScreen(navController: NavController, isRussian: Boolean) {
 
             Spacer(Modifier.height(16.dp))
             OutlinedButton(
-                onClick = { navController.navigate("online_chat") },
+                onClick = { navController.navigate("photo") },
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                border = BorderStroke(1.5.dp, DromRed)
-            ) { Text(strings.btnOnlineChat, fontWeight = FontWeight.Bold) }
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+            ) { Text(strings.btnPhoto, fontWeight = FontWeight.Bold) }
 
             Spacer(Modifier.height(16.dp))
             OutlinedButton(
