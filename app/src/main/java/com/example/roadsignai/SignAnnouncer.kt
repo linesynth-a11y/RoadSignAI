@@ -49,9 +49,7 @@ class SignAnnouncer(
                         val names = combination.detections.joinToString(" и ") {
                             displayName(it)
                         }
-                        speaker.speak(
-                            if (names.isNotBlank()) "Комбинация знаков: $names" else displayName(toSpeak)
-                        )
+                        speaker.speak(if (names.isNotBlank()) names else displayName(toSpeak))
                         lastCombinationSpoken[key] = now
                     }
                 } else {

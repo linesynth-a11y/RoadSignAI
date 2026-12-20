@@ -4,17 +4,16 @@ import android.graphics.RectF
 import kotlin.math.max
 import kotlin.math.min
 
+private const val MAX_HORIZONTAL_CENTER_OFFSET_PX = 50f
+private const val MAX_VERTICAL_GAP_PX = 50f
+
 data class SignCombination(
     val detections: List<Detection>,
     val boundingBox: RectF,
     val isCombination: Boolean = detections.size > 1
 )
 
-/**
- * Группирует близко расположенные знаки в комбинации.
- * Знаки считаются одной комбинацией, если зазор между их рамками
- * не превышает 65% от размера большего знака.
- */
+/** Groups signs only when their boxes form a vertically aligned stack. */
 fun groupDetections(detections: List<Detection>): List<SignCombination> {
     if (detections.isEmpty()) return emptyList()
 
@@ -35,32 +34,45 @@ fun groupDetections(detections: List<Detection>): List<SignCombination> {
             cluster.add(detections[idx])
 
             for (j in 0 until n) {
-                if (!visited[j] && areClose(detections[idx].box, detections[j].box)) {
+                if (!visited[j] && areVerticallyStacked(detections[idx].box, detections[j].box)) {
                     visited[j] = true
                     queue.add(j)
                 }
             }
         }
 
-        val unionBox = computeUnionBox(cluster)
-        result.add(SignCombination(cluster, unionBox, cluster.size > 1))
+        val orderedCluster = cluster.sortedBy { it.box.centerY() }
+        val unionBox = computeUnionBox(orderedCluster)
+        result.add(SignCombination(orderedCluster, unionBox, orderedCluster.size > 1))
     }
 
     // Сортируем сверху вниз, затем слева направо
     return result.sortedWith(compareBy({ it.boundingBox.top }, { it.boundingBox.left }))
 }
 
-private fun areClose(a: RectF, b: RectF): Boolean {
-    val maxA = max(a.width(), a.height())
-    val maxB = max(b.width(), b.height())
-    val ref = max(maxA, maxB)
-    if (ref <= 1f) return false
+private fun areVerticallyStacked(a: RectF, b: RectF): Boolean {
+    val upper: RectF
+    val lower: RectF
+    if (a.centerY() < b.centerY()) {
+        upper = a
+        lower = b
+    } else {
+        upper = b
+        lower = a
+    }
 
-    val gapX = max(0f, max(a.left, b.left) - min(a.right, b.right))
-    val gapY = max(0f, max(a.top, b.top) - min(a.bottom, b.bottom))
+    val smallerWidth = min(upper.width(), lower.width())
+    val smallerHeight = min(upper.height(), lower.height())
+    if (smallerWidth <= 1f || smallerHeight <= 1f) return false
 
-    val maxGap = ref * 0.65f
-    return gapX <= maxGap && gapY <= maxGap
+    val horizontalOffset = kotlin.math.abs(upper.centerX() - lower.centerX())
+    if (horizontalOffset > MAX_HORIZONTAL_CENTER_OFFSET_PX) return false
+
+    val verticalCenterDistance = lower.centerY() - upper.centerY()
+    if (verticalCenterDistance < smallerHeight * 0.35f) return false
+
+    val verticalGap = lower.top - upper.bottom
+    return verticalGap in 0f..MAX_VERTICAL_GAP_PX
 }
 
 private fun computeUnionBox(list: List<Detection>): RectF {

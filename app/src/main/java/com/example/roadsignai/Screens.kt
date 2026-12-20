@@ -327,8 +327,10 @@ fun SettingsScreen(
     navController: NavController,
     isRussian: Boolean,
     confThreshold: Float,
+    speakPhotoResults: Boolean,
     onLanguageChange: (Boolean) -> Unit,
-    onThresholdChange: (Float) -> Unit
+    onThresholdChange: (Float) -> Unit,
+    onSpeakPhotoResultsChange: (Boolean) -> Unit
 ) {
     val strings = if (isRussian) StringsRu else StringsEn
 
@@ -379,6 +381,28 @@ fun SettingsScreen(
             }
         }
 
+        Spacer(Modifier.height(24.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                strings.photoVoiceLabel,
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(
+                checked = speakPhotoResults,
+                onCheckedChange = onSpeakPhotoResultsChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = DromRed,
+                    checkedTrackColor = DromRed.copy(alpha = 0.5f)
+                )
+            )
+        }
+
         Spacer(Modifier.height(32.dp))
         HorizontalDivider(color = Color.DarkGray)
         Spacer(Modifier.height(16.dp))
@@ -418,5 +442,6 @@ fun SettingsScreen(
                 )
             }
         }
+
     }
 }

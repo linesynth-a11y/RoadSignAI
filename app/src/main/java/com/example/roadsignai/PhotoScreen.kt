@@ -50,7 +50,8 @@ sealed class ChatMessage {
 fun PhotoScreen(
     navController: NavController,
     isRussian: Boolean,
-    confThreshold: Float
+    confThreshold: Float,
+    speakResults: Boolean
 ) {
     val context = LocalContext.current
     val detector = remember { TrafficSignDetector(context) }
@@ -123,7 +124,9 @@ fun PhotoScreen(
 
                     val reply = buildBotReply(unique, detector, isRussian)
                     messages.add(ChatMessage.BotText(reply))
-                    speaker.speak(reply.replace("\n", ". "))
+                    if (speakResults) {
+                        speaker.speak(reply.replace("\n", ". "))
+                    }
 
                     pendingFeedback = unique.firstOrNull { it.score < 0.60f }
                     pendingFeedbackBitmap = if (pendingFeedback != null) bitmap else null
