@@ -27,7 +27,7 @@ data class AppStrings(
 val StringsRu = AppStrings(
     appName = "RoadSign AI",
     btnStart = "Начать распознавание",
-    btnPhoto = "Чат-бот",
+    btnPhoto = "Фото",
     btnOnlineChat = "Онлайн-чат с ИИ",
     btnHistory = "История",
     btnSettings = "Настройки",
@@ -51,7 +51,7 @@ val StringsRu = AppStrings(
 val StringsEn = AppStrings(
     appName = "RoadSign AI",
     btnStart = "Start Recognition",
-    btnPhoto = "Chat-bot",
+    btnPhoto = "Photo",
     btnOnlineChat = "Online AI Chat",
     btnHistory = "History",
     btnSettings = "Settings",
