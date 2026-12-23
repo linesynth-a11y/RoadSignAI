@@ -3,16 +3,15 @@ package com.example.roadsignai
 data class AppStrings(
     val appName: String,
     val btnStart: String,
+    val btnUploadPhoto: String,
     val btnPhoto: String,
-    val btnOnlineChat: String,
     val btnHistory: String,
     val btnSettings: String,
     val btnBack: String,
     val titleCamera: String,
     val titleHistory: String,
     val titleSettings: String,
-    val titleOnlineChat: String,
-    val hintOnlineChat: String,
+    val titlePhoto: String,
     val btnStop: String,
     val btnTestVoice: String,
     val voiceLabel: String,
@@ -20,23 +19,21 @@ data class AppStrings(
     val languageLabel: String,
     val emptyHistory: String,
     val confidence: String,
-    val time: String,
-    val countryLabel: String
+    val time: String
 )
 
 val StringsRu = AppStrings(
     appName = "RoadSign AI",
     btnStart = "Начать распознавание",
-    btnPhoto = "Фото",
-    btnOnlineChat = "Онлайн-чат с ИИ",
+    btnUploadPhoto = "Загрузить фото",
+    btnPhoto = "Чат-бот",
     btnHistory = "История",
     btnSettings = "Настройки",
     btnBack = "← Назад",
     titleCamera = "Камера",
     titleHistory = "История",
     titleSettings = "Настройки",
-    titleOnlineChat = "Онлайн-чат с ИИ",
-    hintOnlineChat = "Спросите ИИ о дорожных знаках и правилах. Например: «Что значит знак с красным треугольником?»",
+    titlePhoto = "Распознавание фото",
     btnStop = "Стоп",
     btnTestVoice = "Тест голоса",
     voiceLabel = "Голос",
@@ -44,23 +41,21 @@ val StringsRu = AppStrings(
     languageLabel = "Язык:",
     emptyHistory = "Пока нет распознанных знаков",
     confidence = "Уверенность:",
-    time = "Время:",
-    countryLabel = "Страна знаков:"
+    time = "Время:"
 )
 
 val StringsEn = AppStrings(
     appName = "RoadSign AI",
     btnStart = "Start Recognition",
-    btnPhoto = "Photo",
-    btnOnlineChat = "Online AI Chat",
+    btnUploadPhoto = "Upload Photo",
+    btnPhoto = "Chat-bot",
     btnHistory = "History",
     btnSettings = "Settings",
     btnBack = "← Back",
     titleCamera = "Camera",
     titleHistory = "History",
     titleSettings = "Settings",
-    titleOnlineChat = "Online AI Chat",
-    hintOnlineChat = "Ask AI about road signs and traffic rules. E.g. “What does a red triangle sign mean?”",
+    titlePhoto = "Photo Recognition",
     btnStop = "Stop",
     btnTestVoice = "Test Voice",
     voiceLabel = "Voice",
@@ -68,6 +63,5 @@ val StringsEn = AppStrings(
     languageLabel = "Language:",
     emptyHistory = "No recognized signs yet",
     confidence = "Confidence:",
-    time = "Time:",
-    countryLabel = "Signs Country:"
+    time = "Time:"
 )

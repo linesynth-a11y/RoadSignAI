@@ -14,36 +14,41 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.navigation.NavController
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
-import androidx.compose.animation.core.*
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.unit.sp
 
 @Composable
 fun CameraScreen(
@@ -58,25 +63,12 @@ fun CameraScreen(
     val scope = rememberCoroutineScope()
     val db = remember { AppDatabase.getDatabase(context) }
 
+    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
+
     val speaker = remember { SignSpeaker(context) }
     val detector = remember { TrafficSignDetector(context) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-    val haptic = LocalHapticFeedback.current
-    val view = LocalView.current
-    val infinite = rememberInfiniteTransition(label = "pulse")
-    val pulseAlpha by infinite.animateFloat(
-        initialValue = 0.75f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ), label = "pulseAlpha"
-    )
-
-    DisposableEffect(Unit) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
-    }
 
     var detections by remember { mutableStateOf<List<Detection>>(emptyList()) }
     var frameW by remember { mutableIntStateOf(1) }
@@ -84,6 +76,23 @@ fun CameraScreen(
     var fps by remember { mutableIntStateOf(0) }
     var voiceOn by remember { mutableStateOf(true) }
 
+    // Пульсация HUD знака ограничения скорости
+    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.75f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(800, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseAlpha"
+    )
+
+    // Не даём экрану гаснуть во время работы камеры
+    DisposableEffect(Unit) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
 
     LaunchedEffect(isRussian) {
         speaker.setLanguage(isRussian)
@@ -99,7 +108,9 @@ fun CameraScreen(
             onStableDetection = { d ->
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 scope.launch {
-                    db.detectionDao().insert(DetectionEntity(classId = d.classId, score = d.score))
+                    db.detectionDao().insert(
+                        DetectionEntity(classId = d.classId, score = d.score)
+                    )
                 }
             }
         )
@@ -231,16 +242,16 @@ fun CameraScreen(
                 val offX = (size.width - frameW * scale) / 2f
                 val offY = (size.height - frameH * scale) / 2f
 
-                // Одиночные знаки
+                // Одиночные знаки (цвет по категории)
                 detections.forEach { d ->
                     val left = offX + d.box.left * scale
                     val top = offY + d.box.top * scale
+
+                    val rawLabel = detector.labelsEn.getOrElse(d.classId) { d.label }
                     val displayLabel = if (isRussian)
                         detector.labelsRu.getOrElse(d.classId) { d.label }
                     else
-                        detector.labelsEn.getOrElse(d.classId) { d.label }
-
-                    val rawLabel = detector.labelsEn.getOrElse(d.classId) { d.label }
+                        rawLabel
                     val boxColor = colorOfLabel(rawLabel)
 
                     drawRect(
@@ -251,11 +262,13 @@ fun CameraScreen(
                     )
                     drawContext.canvas.nativeCanvas.drawText(
                         "$displayLabel ${(d.score * 100).toInt()}%",
-                        left, maxOf(top - 10f, 45f), textPaint
+                        left,
+                        maxOf(top - 10f, 45f),
+                        textPaint
                     )
                 }
 
-                // Комбинации
+                // Комбинации (жёлтая обводка)
                 val combinations = groupDetections(detections)
                 combinations.filter { it.isCombination }.forEach { combo ->
                     val left = offX + combo.boundingBox.left * scale
@@ -291,7 +304,8 @@ fun CameraScreen(
                 }
             }
         }
-        // Ищем знак ограничения скорости среди детекций
+
+        // HUD ограничения скорости
         val speedLimit = detections
             .map { detector.labelsEn.getOrElse(it.classId) { "" } }
             .mapNotNull { speedLimitOf(it) }
@@ -359,15 +373,15 @@ fun CameraScreen(
                 .fillMaxWidth()
         ) {
             OutlinedButton(
-                onClick = {
-                    speaker.speak(
-                        if (isRussian) "Ограничение скорости 50" else "Speed limit 50"
-                    )
-                },
+                onClick = { navController.navigate("photo") },
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp)
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
             ) {
-                Text(strings.btnTestVoice, color = Color.White)
+                Text(
+                    text = strings.btnUploadPhoto,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Spacer(Modifier.height(8.dp))

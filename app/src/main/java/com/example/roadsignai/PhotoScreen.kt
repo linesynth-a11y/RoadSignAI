@@ -52,6 +52,7 @@ fun PhotoScreen(
     isRussian: Boolean,
     confThreshold: Float
 ) {
+    val strings = if (isRussian) StringsRu else StringsEn
     val context = LocalContext.current
     val detector = remember { TrafficSignDetector(context) }
     val speaker = remember { SignSpeaker(context) }
@@ -160,7 +161,7 @@ fun PhotoScreen(
                             text = reply
                         )
                     )
-                    // Автоозвучка убрана — теперь только по кнопке в пузыре
+                    // Автоозвучка отключена — только по кнопке 🎤
                 } else {
                     db.chatMessageDao().insert(
                         ChatMessageEntity(
@@ -178,6 +179,15 @@ fun PhotoScreen(
         }
     }
 
+    // Автоматически открываем галерею при входе на экран один раз
+    var pickerOpened by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!pickerOpened) {
+            pickerOpened = true
+            imagePickerLauncher.launch("image/*")
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -191,13 +201,13 @@ fun PhotoScreen(
         ) {
             TextButton(onClick = { navController.popBackStack() }) {
                 Text(
-                    text = if (isRussian) "← Назад" else "← Back",
+                    text = strings.btnBack,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold
                 )
             }
             Text(
-                text = if (isRussian) "Чат-бот" else "Chat-bot",
+                text = strings.titlePhoto,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
@@ -237,9 +247,9 @@ fun PhotoScreen(
                     ) {
                         Text(
                             text = if (isRussian)
-                                "Отправьте фото дорожного знака или их комбинации, и чат-бот расскажет, что распознано."
+                                "Выберите фото дорожного знака или их комбинации, и бот расскажет, что распознано."
                             else
-                                "Send a photo of a road sign or their combination, and the chat-bot will tell you what it recognized.",
+                                "Choose a photo of a road sign or their combination, and the bot will tell you what it recognized.",
                             color = Color.LightGray,
                             style = MaterialTheme.typography.bodyLarge
                         )
@@ -287,7 +297,7 @@ fun PhotoScreen(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = if (isRussian) "Чат-бот анализирует фото..." else "Chat-bot is analyzing...",
+                                    text = if (isRussian) "Бот анализирует фото..." else "Bot is analyzing...",
                                     color = Color.White
                                 )
                             }
@@ -320,7 +330,7 @@ fun PhotoScreen(
                     )
                 ) {
                     Text(
-                        text = if (isRussian) "📷 Отправить фото боту" else "📷 Send photo to bot",
+                        text = if (isRussian) "📷 Загрузить фото" else "📷 Upload photo",
                         fontSize = MaterialTheme.typography.titleMedium.fontSize,
                         fontWeight = FontWeight.Bold
                     )
