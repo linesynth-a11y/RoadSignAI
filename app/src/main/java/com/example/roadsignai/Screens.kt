@@ -20,7 +20,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,7 +40,6 @@ fun MainScreen(navController: NavController, isRussian: Boolean) {
     var menuOpen by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // Если R.drawable.bg_signs вызывает ошибку AAPT — закомментируйте блок Image
         Image(
             painter = painterResource(id = R.drawable.bg_signs),
             contentDescription = null,
@@ -70,15 +68,6 @@ fun MainScreen(navController: NavController, isRussian: Boolean) {
             ) {
                 Text(strings.btnStart, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
-
-            Spacer(Modifier.height(16.dp))
-            OutlinedButton(
-                onClick = { navController.navigate("online_chat") },
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                border = BorderStroke(1.5.dp, DromRed)
-            ) { Text(strings.btnOnlineChat, fontWeight = FontWeight.Bold) }
 
             Spacer(Modifier.height(16.dp))
             OutlinedButton(
@@ -235,7 +224,6 @@ fun HistoryScreen(navController: NavController, isRussian: Boolean) {
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                            // Цветная полоса категории
                             Box(
                                 modifier = Modifier
                                     .width(6.dp)
@@ -400,7 +388,6 @@ fun SettingsScreen(
         HorizontalDivider(color = Color.DarkGray)
         Spacer(Modifier.height(16.dp))
 
-        // Легенда цветов категорий
         Text(
             text = if (isRussian) "Цвета рамок по категориям:" else "Box colors by category:",
             color = Color.White,

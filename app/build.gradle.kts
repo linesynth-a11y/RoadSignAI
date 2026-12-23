@@ -22,11 +22,6 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField(
-            "String",
-            "GIGACHAT_AUTH_KEY",
-            "\"${properties.getProperty("GIGACHAT_AUTH_KEY")}\""
-        )
     }
     buildFeatures {
         buildConfig = true
