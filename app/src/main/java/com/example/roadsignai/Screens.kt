@@ -1,6 +1,5 @@
 package com.example.roadsignai
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,12 +31,6 @@ import java.util.Locale
 @Composable
 fun MainScreen(navController: NavController, isRussian: Boolean) {
     val strings = if (isRussian) StringsRu else StringsEn
-    val countries = if (isRussian)
-        listOf("Германия", "Россия", "Китай", "Канада")
-    else
-        listOf("Germany", "Russia", "China", "Canada")
-    var country by remember(isRussian) { mutableStateOf(countries[0]) }
-    var menuOpen by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Image(
@@ -92,21 +85,6 @@ fun MainScreen(navController: NavController, isRussian: Boolean) {
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
             ) { Text(strings.btnSettings) }
-
-            Spacer(Modifier.height(32.dp))
-            Box {
-                TextButton(onClick = { menuOpen = true }) {
-                    Text("${strings.countryLabel} $country", color = Color.Gray)
-                }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    countries.forEach { c ->
-                        DropdownMenuItem(
-                            text = { Text(c) },
-                            onClick = { country = c; menuOpen = false }
-                        )
-                    }
-                }
-            }
         }
     }
 }
