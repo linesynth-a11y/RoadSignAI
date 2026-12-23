@@ -61,3 +61,16 @@ mand_pass_left
 mand_pass_left_right
 mand_pass_right
 mand_roundabout
+forb_ahead
+forb_left
+forb_overtake
+forb_right
+forb_stopping
+info_one_way_traffic
+mand_left
+mand_left_right
+mand_right
+mand_straigh_left
+mand_straight
+mand_straight_right
+warn_speed_bumper

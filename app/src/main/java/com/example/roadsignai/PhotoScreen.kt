@@ -31,6 +31,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -58,8 +59,26 @@ fun PhotoScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val messages = remember { mutableStateListOf<ChatMessage>() }
     var isLoading by remember { mutableStateOf(false) }
+
+    val dbMessages by db.chatMessageDao().getMessages("offline")
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val messages = remember(dbMessages) {
+        dbMessages.map { entity ->
+            when {
+                entity.sender == "user" && entity.imagePath != null -> {
+                    val bmp = loadBitmapFromPath(entity.imagePath)
+                    if (bmp != null) {
+                        ChatMessage.UserImage(bmp, detectionsFromJson(entity.detectionsJson))
+                    } else {
+                        ChatMessage.BotText(entity.text.ifBlank { "Фото" })
+                    }
+                }
+                else -> ChatMessage.BotText(entity.text)
+            }
+        }
+    }
 
     LaunchedEffect(isRussian) {
         speaker.setLanguage(isRussian)
@@ -113,7 +132,19 @@ fun PhotoScreen(
                         .sortedByDescending { it.score }
                         .distinctBy { it.classId }
 
-                    messages.add(ChatMessage.UserImage(bitmap, unique))
+                    val savedPath = withContext(Dispatchers.IO) {
+                        saveBitmapToInternal(context, bitmap)
+                    }
+
+                    db.chatMessageDao().insert(
+                        ChatMessageEntity(
+                            chatType = "offline",
+                            sender = "user",
+                            text = if (unique.isEmpty()) "Фото" else "Распознано: ${unique.size}",
+                            imagePath = savedPath,
+                            detectionsJson = detectionsToJson(unique)
+                        )
+                    )
 
                     unique.forEach { d ->
                         db.detectionDao().insert(
@@ -122,13 +153,20 @@ fun PhotoScreen(
                     }
 
                     val reply = buildBotReply(unique, detector, isRussian)
-                    messages.add(ChatMessage.BotText(reply))
-
-                    speaker.speak(reply.replace("\n", ". "))
+                    db.chatMessageDao().insert(
+                        ChatMessageEntity(
+                            chatType = "offline",
+                            sender = "bot",
+                            text = reply
+                        )
+                    )
+                    // Автоозвучка убрана — теперь только по кнопке в пузыре
                 } else {
-                    messages.add(
-                        ChatMessage.BotText(
-                            if (isRussian)
+                    db.chatMessageDao().insert(
+                        ChatMessageEntity(
+                            chatType = "offline",
+                            sender = "bot",
+                            text = if (isRussian)
                                 "Не удалось открыть изображение. Попробуйте другое фото."
                             else
                                 "Could not open the image. Please try another photo."
@@ -145,7 +183,6 @@ fun PhotoScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Верхняя панель
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -164,13 +201,23 @@ fun PhotoScreen(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                modifier = Modifier.padding(start = 4.dp)
+                modifier = Modifier.weight(1f).padding(start = 4.dp)
             )
+            if (messages.isNotEmpty()) {
+                TextButton(onClick = {
+                    scope.launch { db.chatMessageDao().clearChat("offline") }
+                }) {
+                    Text(
+                        text = if (isRussian) "Очистить" else "Clear",
+                        color = DromRed,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
 
         HorizontalDivider(color = Color.DarkGray.copy(alpha = 0.5f))
 
-        // Лента сообщений
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -211,7 +258,11 @@ fun PhotoScreen(
                             isRussian = isRussian
                         )
                     is ChatMessage.BotText ->
-                        BotTextBubble(msg.text)
+                        BotTextBubble(
+                            text = msg.text,
+                            onSpeak = { speaker.speak(msg.text.replace("\n", ". ")) },
+                            isRussian = isRussian
+                        )
                 }
             }
 
@@ -246,7 +297,6 @@ fun PhotoScreen(
             }
         }
 
-        // Нижняя панель ввода
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 4.dp
@@ -330,7 +380,6 @@ private fun UserImageBubble(
                         val offX = (size.width - dispW) / 2f
                         val offY = (size.height - dispH) / 2f
 
-                        // Одиночные рамки знаков
                         detections.forEach { d ->
                             val left = offX + d.box.left * scale
                             val top = offY + d.box.top * scale
@@ -352,7 +401,6 @@ private fun UserImageBubble(
                             )
                         }
 
-                        // Жёлтые рамки комбинаций
                         combinations.filter { it.isCombination }.forEach { combo ->
                             val left = offX + combo.boundingBox.left * scale
                             val top = offY + combo.boundingBox.top * scale
@@ -400,7 +448,11 @@ private fun UserImageBubble(
 }
 
 @Composable
-private fun BotTextBubble(text: String) {
+private fun BotTextBubble(
+    text: String,
+    onSpeak: () -> Unit,
+    isRussian: Boolean
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start
@@ -409,12 +461,28 @@ private fun BotTextBubble(text: String) {
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(16.dp)
         ) {
-            Text(
-                text = text,
-                color = Color.White,
-                style = MaterialTheme.typography.bodyMedium,
+            Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-            )
+            ) {
+                Text(
+                    text = text,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.height(6.dp))
+                TextButton(
+                    onClick = onSpeak,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Text(
+                        text = if (isRussian) "🎤 Озвучить" else "🎤 Speak",
+                        color = DromRed,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
     }
 }
@@ -463,7 +531,10 @@ private fun buildBotReply(
             else
                 detector.labelsEn.getOrElse(d.classId) { d.label }
             val percent = (d.score * 100).toInt()
-            "${index + 1}. $name — $percent%"
+            val rawLabel = detector.labelsEn.getOrElse(d.classId) { "" }
+            val desc = if (isRussian) signDescription(rawLabel, true) else ""
+            val descLine = if (desc.isNotEmpty() && index < 3) "\n   ↳ $desc" else ""
+            "${index + 1}. $name — $percent%$descLine"
         }
     }
 
