@@ -12,6 +12,16 @@ fun categoryOf(label: String): SignCategory = when {
     label.startsWith("warn_") -> SignCategory.WARNING
     label.startsWith("mand_") -> SignCategory.MANDATORY
     label.startsWith("info_") -> SignCategory.INFO
+
+    // Норвежские/дополнительные классы из нового датасета
+    label.startsWith("A-") -> SignCategory.WARNING     // предупреждающие треугольники
+    label.startsWith("B-") -> SignCategory.FORBIDDING  // запрещающие/приоритет
+    label.startsWith("C-") -> SignCategory.MANDATORY   // предписывающие
+    label.startsWith("D-") -> SignCategory.INFO        // информационные
+    label.startsWith("F-") -> SignCategory.INFO        // направление
+    label.startsWith("G-") -> SignCategory.INFO        // маршрут
+    label.startsWith("P-") -> SignCategory.INFO        // парковка/сервис
+
     else -> SignCategory.UNKNOWN
 }
 
